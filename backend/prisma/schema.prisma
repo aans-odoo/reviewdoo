@@ -1,0 +1,221 @@
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  url        = env("DATABASE_URL")
+  extensions = [pgvector(map: "vector")]
+}
+
+enum UserRole {
+  admin
+  member
+}
+
+model User {
+  id              String    @id @default(uuid())
+  email           String    @unique
+  name            String
+  role            UserRole  @default(member)
+  passwordHash    String?
+  isActive        Boolean   @default(false)
+  inviteToken     String?   @unique
+  inviteExpiresAt DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  aiModelConfigs          AIModelConfig[]
+  createdChecklistItems   ChecklistItem[]  @relation("ChecklistItemCreatedBy")
+  updatedChecklistItems   ChecklistItem[]  @relation("ChecklistItemUpdatedBy")
+  createdGuidelines       Guideline[]      @relation("GuidelineCreatedBy")
+  updatedGuidelines       Guideline[]      @relation("GuidelineUpdatedBy")
+
+  @@index([email])
+  @@index([inviteToken])
+}
+
+model SmtpConfig {
+  id                String   @id @default(uuid())
+  host              String
+  port              Int
+  username          String
+  encryptedPassword String
+  fromEmail         String
+  fromName          String
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+}
+
+model Author {
+  id             String         @id @default(uuid())
+  username       String
+  platform       String
+  displayName    String?
+  avatarUrl      String?
+  commentCount   Int            @default(0)
+  lastIngested   DateTime?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  ingestionLogs  IngestionLog[]
+
+  @@unique([username, platform])
+  @@index([platform])
+}
+
+model ChecklistItem {
+  id            String                @id @default(uuid())
+  description   String
+  severity      Severity
+  category      Category
+  languages     String[]
+  filePatterns  String[]
+  source        ChecklistItemSource   @default(ingested)
+  upvoteCount   Int                   @default(0)
+  downvoteCount Int                   @default(0)
+  repositoryId  String?
+  teamId        String?
+  createdById   String?
+  createdBy     User?                 @relation("ChecklistItemCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedById   String?
+  updatedBy     User?                 @relation("ChecklistItemUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  createdAt     DateTime              @default(now())
+  updatedAt     DateTime              @updatedAt
+  references    Reference[]
+  embedding     Embedding?
+
+  @@index([severity])
+  @@index([category])
+  @@index([languages])
+  @@index([source])
+  @@index([createdById])
+}
+
+model Reference {
+  id              String        @id @default(uuid())
+  url             String
+  description     String?
+  contributorUser String?
+  checklistItemId String
+  checklistItem   ChecklistItem @relation(fields: [checklistItemId], references: [id], onDelete: Cascade)
+  createdAt       DateTime      @default(now())
+
+  @@index([checklistItemId])
+}
+
+model Tag {
+  id         String      @id @default(uuid())
+  name       String      @unique
+  createdAt  DateTime    @default(now())
+  guidelines Guideline[]
+}
+
+model Guideline {
+  id          String              @id @default(uuid())
+  content     String
+  severity    Severity
+  tags        Tag[]
+  createdById String?
+  createdBy   User?               @relation("GuidelineCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedById String?
+  updatedBy   User?               @relation("GuidelineUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  createdAt   DateTime            @default(now())
+  updatedAt   DateTime            @updatedAt
+  embedding   GuidelineEmbedding?
+
+  @@index([severity])
+  @@index([createdById])
+}
+
+model IngestionLog {
+  id              String          @id @default(uuid())
+  status          IngestionStatus
+  source          String
+  authorId        String?
+  author          Author?         @relation(fields: [authorId], references: [id], onDelete: SetNull)
+  platform        String?
+  commentsTotal   Int             @default(0)
+  commentsFetched Int             @default(0)
+  errorDetails    String?
+  startedAt       DateTime        @default(now())
+  completedAt     DateTime?
+  updatedAt       DateTime        @updatedAt
+
+  @@index([status])
+  @@index([authorId])
+  @@index([startedAt])
+}
+
+model AIModelConfig {
+  id           String       @id @default(uuid())
+  providerName String
+  modelId      String
+  encryptedKey String
+  usageType    AIUsageType
+  isActive     Boolean      @default(true)
+  userId       String
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  @@index([userId])
+  @@index([usageType])
+  @@index([userId, usageType, isActive])
+}
+
+model Embedding {
+  id              String                 @id @default(uuid())
+  vector          Unsupported("vector")
+  checklistItemId String                 @unique
+  checklistItem   ChecklistItem          @relation(fields: [checklistItemId], references: [id], onDelete: Cascade)
+  createdAt       DateTime               @default(now())
+
+  @@index([checklistItemId])
+}
+
+model GuidelineEmbedding {
+  id           String                 @id @default(uuid())
+  vector       Unsupported("vector")
+  guidelineId  String                 @unique
+  guideline    Guideline              @relation(fields: [guidelineId], references: [id], onDelete: Cascade)
+  createdAt    DateTime               @default(now())
+
+  @@index([guidelineId])
+}
+
+enum Severity {
+  critical
+  major
+  minor
+  suggestion
+}
+
+enum Category {
+  security
+  performance
+  readability
+  architecture
+  testing
+  error_handling
+  accessibility
+  other
+}
+
+enum ChecklistItemSource {
+  ingested
+  manual
+}
+
+enum IngestionStatus {
+  pending
+  running
+  completed
+  failed
+  paused
+}
+
+enum AIUsageType {
+  embedding
+  processing
+}
