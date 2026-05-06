@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import type { Request, Response, NextFunction } from 'express';
-import { createUser, listUsers, updateUser, resendInvite } from '../../services/userService.js';
+import { createUser, listUsers, updateUser, resendInvite, deleteUser } from '../../services/userService.js';
 import { authMiddleware } from '../../middleware/auth.js';
 import { requireRole } from '../../middleware/requireRole.js';
 import { validateBody } from '../../middleware/validation.js';
@@ -67,6 +67,15 @@ router.post('/:id/reinvite', async (req: Request, res: Response, next: NextFunct
   try {
     await resendInvite(req.params.id as string);
     res.json({ message: 'Invitation re-sent successfully' });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/:id', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    await deleteUser(req.params.id as string);
+    res.json({ message: 'User deleted successfully' });
   } catch (err) {
     next(err);
   }

@@ -117,3 +117,26 @@ export async function resendInvite(userId: string) {
 
   await sendInviteEmail(user.email, user.name, inviteToken);
 }
+
+export async function deleteUser(userId: string) {
+  const user = await prisma.user.findUnique({ where: { id: userId } });
+  if (!user) {
+    throw new NotFoundError(`User with id "${userId}" not found`);
+  }
+
+  // Prevent deleting the last admin
+  if (user.role === 'admin' && user.isActive) {
+    const adminCount = await prisma.user.count({
+      where: { role: 'admin', isActive: true },
+    });
+    if (adminCount <= 1) {
+      throw new ValidationError(
+        'Cannot delete the last admin. Promote another user to admin first.'
+      );
+    }
+  }
+
+  await prisma.user.delete({
+    where: { id: userId },
+  });
+}
