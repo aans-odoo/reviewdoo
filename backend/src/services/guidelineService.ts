@@ -1,6 +1,6 @@
 import { PrismaClient } from '@prisma/client';
 import { getActiveProvider } from './aiConfigService.js';
-import { ConflictError, NotFoundError, ServiceUnavailableError } from '../utils/errors.js';
+import { ConflictError, NotFoundError, ServiceUnavailableError, ValidationError } from '../utils/errors.js';
 
 const prisma = new PrismaClient();
 
@@ -27,6 +27,40 @@ const guidelineInclude = {
   updatedBy: { select: { id: true, name: true, email: true } },
 };
 
+async function validateTagName(name: string): Promise<void> {
+  if (!name || !name.trim()) {
+    throw new ValidationError('Tag name cannot be empty');
+  }
+}
+
+async function validateTagUniqueness(name: string, excludeId?: string): Promise<void> {
+  const existing = await prisma.tag.findUnique({ where: { name } });
+  if (existing && existing.id !== excludeId) {
+    throw new ConflictError(`A tag with the name "${name}" already exists`);
+  }
+}
+
+async function validateTagExists(id: string): Promise<void> {
+  const tag = await prisma.tag.findUnique({ where: { id } });
+  if (!tag) {
+    throw new NotFoundError('Tag not found');
+  }
+}
+
+async function validateTagIdsExist(tagIds: string[]): Promise<void> {
+  if (tagIds.length === 0) return;
+
+  const tags = await prisma.tag.findMany({
+    where: { id: { in: tagIds } },
+  });
+
+  if (tags.length !== tagIds.length) {
+    const foundIds = tags.map(t => t.id);
+    const missingIds = tagIds.filter(id => !foundIds.includes(id));
+    throw new ValidationError(`Tag(s) not found: ${missingIds.join(', ')}`);
+  }
+}
+
 export async function listGuidelines(tagId?: string) {
   const where = tagId ? { tags: { some: { id: tagId } } } : {};
 
@@ -38,10 +72,12 @@ export async function listGuidelines(tagId?: string) {
 }
 
 export async function createGuideline(input: CreateGuidelineInput, userId: string) {
-  const provider = await getActiveProvider(userId, 'embedding');
-  const vector = await provider.generateEmbedding(input.content);
-  const vectorStr = `[${vector.join(',')}]`;
+  if (input.tagIds && input.tagIds.length > 0) {
+    await validateTagIdsExist(input.tagIds);
+  }
 
+  const provider = await getActiveProvider(userId, 'embedding');
+  
   const guideline = await prisma.guideline.create({
     data: {
       content: input.content,
@@ -53,6 +89,10 @@ export async function createGuideline(input: CreateGuidelineInput, userId: strin
     },
     include: guidelineInclude,
   });
+
+  // Generate embedding from content only
+  const vector = await provider.generateEmbedding(input.content);
+  const vectorStr = `[${vector.join(',')}]`;
 
   await prisma.$executeRawUnsafe(
     `INSERT INTO "GuidelineEmbedding" (id, vector, "guidelineId", "createdAt")
@@ -74,12 +114,13 @@ export async function updateGuideline(
     throw new NotFoundError('Guideline not found');
   }
 
-  const data: Record<string, unknown> = { updatedById: userId };
+  if (input.tagIds !== undefined) {
+    await validateTagIdsExist(input.tagIds);
+  }
 
+  const data: Record<string, unknown> = { updatedById: userId };
   if (input.content !== undefined) data.content = input.content;
   if (input.severity !== undefined) data.severity = input.severity;
-
-  // Handle tag updates via disconnect/connect
   if (input.tagIds !== undefined) {
     (data as any).tags = {
       set: input.tagIds.map((id) => ({ id })),
@@ -92,6 +133,7 @@ export async function updateGuideline(
     include: guidelineInclude,
   });
 
+  // Regenerate embedding only if content changed
   if (input.content !== undefined && input.content !== existing.content) {
     const provider = await getActiveProvider(userId, 'embedding');
     const vector = await provider.generateEmbedding(input.content);
@@ -140,6 +182,7 @@ export async function semanticSearch(
     throw error;
   }
 
+  // Generate embedding from query (just content)
   const vector = await provider.generateEmbedding(query);
   const vectorStr = `[${vector.join(',')}]`;
 
@@ -213,11 +256,19 @@ export async function createTag(name: string) {
   });
 }
 
+export async function updateTag(id: string, name: string) {
+  await validateTagName(name);
+  await validateTagUniqueness(name, id);
+  await validateTagExists(id);
+
+  return prisma.tag.update({
+    where: { id },
+    data: { name },
+  });
+}
+
 export async function deleteTag(id: string) {
-  const existing = await prisma.tag.findUnique({ where: { id } });
-  if (!existing) {
-    throw new NotFoundError('Tag not found');
-  }
+  await validateTagExists(id);
 
   await prisma.tag.delete({ where: { id } });
 }

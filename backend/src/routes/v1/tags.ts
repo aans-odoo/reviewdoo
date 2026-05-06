@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import type { Request, Response, NextFunction } from 'express';
-import { listTags, createTag, deleteTag } from '../../services/guidelineService.js';
+import { listTags, createTag, updateTag, deleteTag } from '../../services/guidelineService.js';
 import { authMiddleware } from '../../middleware/auth.js';
 import { validateBody } from '../../middleware/validation.js';
 
@@ -28,6 +28,15 @@ router.post('/', validateBody(validateCreateTagBody), async (req: Request, res: 
   try {
     const tag = await createTag(req.body.name);
     res.status(201).json({ tag });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.put('/:id', validateBody(validateCreateTagBody), async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const tag = await updateTag(req.params.id as string, req.body.name);
+    res.json({ tag });
   } catch (err) {
     next(err);
   }
