@@ -135,3 +135,35 @@ export async function sendInviteEmail(
     ].join('\n'),
   });
 }
+
+export async function sendPasswordResetEmail(
+  recipientEmail: string,
+  recipientName: string,
+  resetToken: string
+): Promise<void> {
+  const config = await prisma.smtpConfig.findFirst();
+  if (!config) {
+    throw new NotFoundError('SMTP is not configured. Configure SMTP settings before sending password reset emails.');
+  }
+
+  const corsOrigins = getConfig().corsOrigins;
+  const baseUrl = corsOrigins[0] || 'http://localhost:5173';
+  const resetUrl = `${baseUrl}/reset-password?token=${encodeURIComponent(resetToken)}`;
+
+  const transport = createTransport(config);
+  await transport.sendMail({
+    from: `"${config.fromName}" <${config.fromEmail}>`,
+    to: recipientEmail,
+    subject: 'Reset Your Reviewdoo Password',
+    text: `Hello ${recipientName},\n\nYou requested to reset your password for Reviewdoo. Please click the link below to reset your password:\n\n${resetUrl}\n\nThis link will expire in 1 hour.\n\nIf you did not request this password reset, please ignore this email.\n\nBest regards,\n${config.fromName}`,
+    html: [
+      `<p>Hello ${recipientName},</p>`,
+      '<p>You requested to reset your password for <strong>Reviewdoo</strong>.</p>',
+      `<p>Please click the link below to reset your password:</p>`,
+      `<p><a href="${resetUrl}">Reset Your Password</a></p>`,
+      '<p>This link will expire in 1 hour.</p>',
+      '<p>If you did not request this password reset, please ignore this email.</p>',
+      `<p>Best regards,<br/>${config.fromName}</p>`,
+    ].join('\n'),
+  });
+}

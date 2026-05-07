@@ -27,6 +27,16 @@ export interface AccountSetupResponse {
   user: UserInfo;
 }
 
+export interface PasswordResetRequest {
+  resetToken: string;
+  password: string;
+}
+
+export interface PasswordResetResponse {
+  token: string;
+  user: UserInfo;
+}
+
 export interface UserInfo {
   id: string;
   email: string;
@@ -41,6 +51,8 @@ export interface CreateUserInput {
 }
 
 export interface UpdateUserInput {
+  email?: string;
+  name?: string;
   role?: "admin" | "member";
   isActive?: boolean;
 }

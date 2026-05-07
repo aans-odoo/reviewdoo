@@ -60,6 +60,14 @@ export async function updateUser(userId: string, updates: UpdateUserInput) {
     throw new NotFoundError(`User with id "${userId}" not found`);
   }
 
+  // Check for email conflicts if email is being updated
+  if (updates.email && updates.email !== user.email) {
+    const existing = await prisma.user.findUnique({ where: { email: updates.email } });
+    if (existing) {
+      throw new ConflictError(`A user with email "${updates.email}" already exists`);
+    }
+  }
+
   // Prevent removing the last admin
   const demotingAdmin = user.role === 'admin' && updates.role === 'member';
   const deactivatingAdmin = user.role === 'admin' && updates.isActive === false;
@@ -76,6 +84,12 @@ export async function updateUser(userId: string, updates: UpdateUserInput) {
   }
 
   const data: Record<string, unknown> = {};
+  if (updates.email !== undefined) {
+    data.email = updates.email;
+  }
+  if (updates.name !== undefined) {
+    data.name = updates.name;
+  }
   if (updates.role !== undefined) {
     data.role = updates.role;
   }

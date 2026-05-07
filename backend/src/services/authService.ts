@@ -1,12 +1,15 @@
+import crypto from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import { signToken, verifyToken as verifyJwt, JwtPayload } from '../utils/jwt.js';
 import { hashPassword, comparePassword } from '../utils/password.js';
-import { UnauthorizedError, ForbiddenError, ValidationError } from '../utils/errors.js';
+import { UnauthorizedError, ForbiddenError, ValidationError, NotFoundError } from '../utils/errors.js';
+import { sendPasswordResetEmail } from './smtpService.js';
 import type { UserInfo } from '../types/api.js';
 
 const prisma = new PrismaClient();
 
 const tokenBlacklist = new Set<string>();
+const RESET_TOKEN_EXPIRY_HOURS = 1;
 
 function toUserInfo(user: { id: string; email: string; name: string; role: string }): UserInfo {
   return {
@@ -56,6 +59,18 @@ export async function logout(token: string): Promise<void> {
   tokenBlacklist.add(token);
 }
 
+export async function validateInviteToken(inviteToken: string): Promise<void> {
+  const user = await prisma.user.findUnique({ where: { inviteToken } });
+
+  if (!user || !user.inviteToken) {
+    throw new ValidationError('Invalid invite token');
+  }
+
+  if (user.inviteExpiresAt && user.inviteExpiresAt < new Date()) {
+    throw new ValidationError('Invite token has expired');
+  }
+}
+
 export async function setupAccount(
   inviteToken: string,
   password: string
@@ -68,10 +83,6 @@ export async function setupAccount(
 
   if (user.inviteExpiresAt && user.inviteExpiresAt < new Date()) {
     throw new ValidationError('Invite token has expired');
-  }
-
-  if (password.length < 8) {
-    throw new ValidationError('Password must be at least 8 characters');
   }
 
   const passwordHash = await hashPassword(password);
@@ -120,3 +131,90 @@ export async function verifyToken(token: string): Promise<UserInfo> {
 }
 
 export { tokenBlacklist as _tokenBlacklistForTesting };
+
+export async function requestPasswordReset(userId: string): Promise<void> {
+  const user = await prisma.user.findUnique({ where: { id: userId } });
+  
+  if (!user) {
+    throw new NotFoundError(`User with id "${userId}" not found`);
+  }
+
+  if (!user.isActive) {
+    throw new ValidationError('Cannot reset password for inactive user');
+  }
+
+  const resetToken = crypto.randomUUID();
+  const resetTokenExpiresAt = new Date();
+  resetTokenExpiresAt.setHours(resetTokenExpiresAt.getHours() + RESET_TOKEN_EXPIRY_HOURS);
+
+  await prisma.user.update({
+    where: { id: userId },
+    data: {
+      resetToken,
+      resetTokenExpiresAt,
+    },
+  });
+
+  await sendPasswordResetEmail(user.email, user.name, resetToken);
+}
+
+export async function requestPasswordResetByEmail(email: string): Promise<void> {
+  const user = await prisma.user.findUnique({ where: { email } });
+  
+  // Don't reveal if user exists or not for security
+  if (!user || !user.isActive) {
+    return;
+  }
+
+  const resetToken = crypto.randomUUID();
+  const resetTokenExpiresAt = new Date();
+  resetTokenExpiresAt.setHours(resetTokenExpiresAt.getHours() + RESET_TOKEN_EXPIRY_HOURS);
+
+  await prisma.user.update({
+    where: { id: user.id },
+    data: {
+      resetToken,
+      resetTokenExpiresAt,
+    },
+  });
+
+  await sendPasswordResetEmail(user.email, user.name, resetToken);
+}
+
+export async function resetPassword(resetToken: string, newPassword: string): Promise<{ token: string; user: UserInfo }> {
+  const user = await prisma.user.findUnique({ where: { resetToken } });
+
+  if (!user || !user.resetToken) {
+    throw new ValidationError('Invalid reset token');
+  }
+
+  if (user.resetTokenExpiresAt && user.resetTokenExpiresAt < new Date()) {
+    throw new ValidationError('Reset token has expired');
+  }
+
+  if (!user.isActive) {
+    throw new ValidationError('Account is not active');
+  }
+
+  const passwordHash = await hashPassword(newPassword);
+
+  const updated = await prisma.user.update({
+    where: { id: user.id },
+    data: {
+      passwordHash,
+      resetToken: null,
+      resetTokenExpiresAt: null,
+    },
+  });
+
+  const userInfo = toUserInfo(updated);
+  const payload: JwtPayload = {
+    id: updated.id,
+    email: updated.email,
+    name: updated.name,
+    role: updated.role,
+  };
+  const token = signToken(payload);
+
+  return { token, user: userInfo };
+}

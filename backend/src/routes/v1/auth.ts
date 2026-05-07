@@ -1,9 +1,9 @@
 import { Router } from 'express';
 import type { Request, Response, NextFunction } from 'express';
-import { login, logout, setupAccount } from '../../services/authService.js';
+import { login, logout, setupAccount, resetPassword, validateInviteToken, requestPasswordResetByEmail } from '../../services/authService.js';
 import { authMiddleware } from '../../middleware/auth.js';
 import { validateBody } from '../../middleware/validation.js';
-import type { LoginRequest, AccountSetupRequest } from '../../types/api.js';
+import type { LoginRequest, AccountSetupRequest, PasswordResetRequest } from '../../types/api.js';
 
 const router = Router();
 
@@ -17,6 +17,13 @@ function validateLoginBody(body: unknown): string | null {
 function validateSetupBody(body: unknown): string | null {
   const b = body as Record<string, unknown>;
   if (!b || typeof b.inviteToken !== 'string' || !b.inviteToken.trim()) return 'inviteToken is required';
+  if (typeof b.password !== 'string' || !b.password) return 'password is required';
+  return null;
+}
+
+function validateResetPasswordBody(body: unknown): string | null {
+  const b = body as Record<string, unknown>;
+  if (!b || typeof b.resetToken !== 'string' || !b.resetToken.trim()) return 'resetToken is required';
   if (typeof b.password !== 'string' || !b.password) return 'password is required';
   return null;
 }
@@ -41,6 +48,20 @@ router.post('/logout', authMiddleware, async (req: Request, res: Response, next:
   }
 });
 
+router.get('/setup/validate', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { token } = req.query as { token?: string };
+    if (!token) {
+      res.status(400).json({ valid: false, reason: 'Token is required' });
+      return;
+    }
+    await validateInviteToken(token);
+    res.json({ valid: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.post('/setup', validateBody(validateSetupBody), async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { inviteToken, password } = req.body as AccountSetupRequest;
@@ -54,6 +75,32 @@ router.post('/setup', validateBody(validateSetupBody), async (req: Request, res:
 router.get('/me', authMiddleware, async (req: Request, res: Response, next: NextFunction) => {
   try {
     res.json({ user: req.user });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/reset-password', validateBody(validateResetPasswordBody), async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { resetToken, password } = req.body as PasswordResetRequest;
+    const result = await resetPassword(resetToken, password);
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+function validateForgotPasswordBody(body: unknown): string | null {
+  const b = body as Record<string, unknown>;
+  if (!b || typeof b.email !== 'string' || !b.email.trim()) return 'email is required';
+  return null;
+}
+
+router.post('/forgot-password', validateBody(validateForgotPasswordBody), async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { email } = req.body as { email: string };
+    await requestPasswordResetByEmail(email);
+    res.json({ message: 'If an account exists with that email, a password reset link has been sent.' });
   } catch (err) {
     next(err);
   }

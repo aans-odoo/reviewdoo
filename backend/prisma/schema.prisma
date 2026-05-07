@@ -15,25 +15,28 @@ enum UserRole {
 }
 
 model User {
-  id              String    @id @default(uuid())
-  email           String    @unique
-  name            String
-  role            UserRole  @default(member)
-  passwordHash    String?
-  isActive        Boolean   @default(false)
-  inviteToken     String?   @unique
-  inviteExpiresAt DateTime?
-  createdAt       DateTime  @default(now())
-  updatedAt       DateTime  @updatedAt
+  id                  String    @id @default(uuid())
+  email               String    @unique
+  name                String
+  role                UserRole  @default(member)
+  passwordHash        String?
+  isActive            Boolean   @default(false)
+  inviteToken         String?   @unique
+  inviteExpiresAt     DateTime?
+  resetToken          String?   @unique
+  resetTokenExpiresAt DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
 
-  aiModelConfigs          AIModelConfig[]
-  createdChecklistItems   ChecklistItem[]  @relation("ChecklistItemCreatedBy")
-  updatedChecklistItems   ChecklistItem[]  @relation("ChecklistItemUpdatedBy")
-  createdGuidelines       Guideline[]      @relation("GuidelineCreatedBy")
-  updatedGuidelines       Guideline[]      @relation("GuidelineUpdatedBy")
+  aiModelConfigs        AIModelConfig[]
+  createdChecklistItems ChecklistItem[] @relation("ChecklistItemCreatedBy")
+  updatedChecklistItems ChecklistItem[] @relation("ChecklistItemUpdatedBy")
+  createdGuidelines     Guideline[]     @relation("GuidelineCreatedBy")
+  updatedGuidelines     Guideline[]     @relation("GuidelineUpdatedBy")
 
   @@index([email])
   @@index([inviteToken])
+  @@index([resetToken])
 }
 
 model SmtpConfig {
@@ -49,39 +52,39 @@ model SmtpConfig {
 }
 
 model Author {
-  id             String         @id @default(uuid())
-  username       String
-  platform       String
-  displayName    String?
-  avatarUrl      String?
-  commentCount   Int            @default(0)
-  lastIngested   DateTime?
-  createdAt      DateTime       @default(now())
-  updatedAt      DateTime       @updatedAt
-  ingestionLogs  IngestionLog[]
+  id            String         @id @default(uuid())
+  username      String
+  platform      String
+  displayName   String?
+  avatarUrl     String?
+  commentCount  Int            @default(0)
+  lastIngested  DateTime?
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  ingestionLogs IngestionLog[]
 
   @@unique([username, platform])
   @@index([platform])
 }
 
 model ChecklistItem {
-  id            String                @id @default(uuid())
+  id            String              @id @default(uuid())
   description   String
   severity      Severity
   category      Category
   languages     String[]
   filePatterns  String[]
-  source        ChecklistItemSource   @default(ingested)
-  upvoteCount   Int                   @default(0)
-  downvoteCount Int                   @default(0)
+  source        ChecklistItemSource @default(ingested)
+  upvoteCount   Int                 @default(0)
+  downvoteCount Int                 @default(0)
   repositoryId  String?
   teamId        String?
   createdById   String?
-  createdBy     User?                 @relation("ChecklistItemCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  createdBy     User?               @relation("ChecklistItemCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
   updatedById   String?
-  updatedBy     User?                 @relation("ChecklistItemUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
-  createdAt     DateTime              @default(now())
-  updatedAt     DateTime              @updatedAt
+  updatedBy     User?               @relation("ChecklistItemUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  createdAt     DateTime            @default(now())
+  updatedAt     DateTime            @updatedAt
   references    Reference[]
   embedding     Embedding?
 
@@ -148,16 +151,16 @@ model IngestionLog {
 }
 
 model AIModelConfig {
-  id           String       @id @default(uuid())
+  id           String      @id @default(uuid())
   providerName String
   modelId      String
   encryptedKey String
   usageType    AIUsageType
-  isActive     Boolean      @default(true)
+  isActive     Boolean     @default(true)
   userId       String
-  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
-  createdAt    DateTime     @default(now())
-  updatedAt    DateTime     @updatedAt
+  user         User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
 
   @@index([userId])
   @@index([usageType])
@@ -165,21 +168,21 @@ model AIModelConfig {
 }
 
 model Embedding {
-  id              String                 @id @default(uuid())
+  id              String                @id @default(uuid())
   vector          Unsupported("vector")
-  checklistItemId String                 @unique
-  checklistItem   ChecklistItem          @relation(fields: [checklistItemId], references: [id], onDelete: Cascade)
-  createdAt       DateTime               @default(now())
+  checklistItemId String                @unique
+  checklistItem   ChecklistItem         @relation(fields: [checklistItemId], references: [id], onDelete: Cascade)
+  createdAt       DateTime              @default(now())
 
   @@index([checklistItemId])
 }
 
 model GuidelineEmbedding {
-  id           String                 @id @default(uuid())
-  vector       Unsupported("vector")
-  guidelineId  String                 @unique
-  guideline    Guideline              @relation(fields: [guidelineId], references: [id], onDelete: Cascade)
-  createdAt    DateTime               @default(now())
+  id          String                @id @default(uuid())
+  vector      Unsupported("vector")
+  guidelineId String                @unique
+  guideline   Guideline             @relation(fields: [guidelineId], references: [id], onDelete: Cascade)
+  createdAt   DateTime              @default(now())
 
   @@index([guidelineId])
 }

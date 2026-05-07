@@ -22,14 +22,20 @@ function validateCreateUserBody(body: unknown): string | null {
 function validateUpdateUserBody(body: unknown): string | null {
   const b = body as Record<string, unknown>;
   if (!b) return 'Request body is required';
+  if (b.email !== undefined && (typeof b.email !== 'string' || !b.email.trim())) {
+    return 'email must be a non-empty string';
+  }
+  if (b.name !== undefined && (typeof b.name !== 'string' || !b.name.trim())) {
+    return 'name must be a non-empty string';
+  }
   if (b.role !== undefined && b.role !== 'admin' && b.role !== 'member') {
     return 'role must be "admin" or "member"';
   }
   if (b.isActive !== undefined && typeof b.isActive !== 'boolean') {
     return 'isActive must be a boolean';
   }
-  if (b.role === undefined && b.isActive === undefined) {
-    return 'At least one of role or isActive must be provided';
+  if (b.email === undefined && b.name === undefined && b.role === undefined && b.isActive === undefined) {
+    return 'At least one of email, name, role, or isActive must be provided';
   }
   return null;
 }
