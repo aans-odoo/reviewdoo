@@ -46,7 +46,7 @@ async function getEmbeddingProvider(userId?: string): Promise<{ provider: AIProv
   return { provider, modelId: config.modelId };
 }
 
-function buildChecklistItemText(item: RankedChecklistItem): string {
+function buildReviewChecklistText(item: RankedChecklistItem): string {
   return `[${item.severity}] [${item.category}] ${item.description}`;
 }
 
@@ -75,16 +75,16 @@ export async function retrieve(
   const contextEmbedding = await provider.generateEmbedding(contextText);
   const vectorStr = `[${contextEmbedding.join(',')}]`;
 
-  const [rawChecklistItems, rawGuidelines] = await Promise.all([
-    queryChecklistItems(vectorStr, maxResults, request.language),
+  const [rawReviewChecklists, rawGuidelines] = await Promise.all([
+    queryReviewChecklists(vectorStr, maxResults, request.language),
     queryGuidelines(vectorStr, maxResults),
   ]);
 
-  const totalCandidates = rawChecklistItems.length + rawGuidelines.length;
+  const totalCandidates = rawReviewChecklists.length + rawGuidelines.length;
 
   const combined: Array<{ type: 'checklist'; item: RankedChecklistItem; score: number } | { type: 'guideline'; item: RankedGuideline; score: number }> = [];
 
-  for (const item of rawChecklistItems) {
+  for (const item of rawReviewChecklists) {
     combined.push({ type: 'checklist', item, score: item.similarityScore });
   }
   for (const item of rawGuidelines) {
@@ -99,7 +99,7 @@ export async function retrieve(
 
   for (const entry of combined) {
     const text = entry.type === 'checklist'
-      ? buildChecklistItemText(entry.item as RankedChecklistItem)
+      ? buildReviewChecklistText(entry.item as RankedChecklistItem)
       : buildGuidelineText(entry.item as RankedGuideline);
 
     const itemTokens = countTokens(text);
@@ -118,7 +118,7 @@ export async function retrieve(
   }
 
   return {
-    checklistItems,
+    reviewChecklists: checklistItems,
     guidelines,
     metadata: {
       totalCandidates,
@@ -129,7 +129,7 @@ export async function retrieve(
   };
 }
 
-async function queryChecklistItems(
+async function queryReviewChecklists(
   vectorStr: string,
   limit: number,
   language?: string
@@ -139,24 +139,24 @@ async function queryChecklistItems(
 
   if (language) {
     query = `
-      SELECT ci.id, ci.description, ci.severity, ci.category, ci.languages,
-             ci."filePatterns", ci.source,
-             (SELECT COUNT(*)::int FROM "Reference" r WHERE r."checklistItemId" = ci.id) as "referenceCount",
+      SELECT rc.id, rc.description, rc.severity, rc.category, rc.languages,
+             rc."filePatterns", rc.source,
+             (SELECT COUNT(*)::int FROM "Reference" r WHERE r."reviewChecklistId" = rc.id) as "referenceCount",
              1 - (e.vector <=> $1::vector) as similarity
-      FROM "Embedding" e
-      JOIN "ChecklistItem" ci ON ci.id = e."checklistItemId"
-      WHERE $2 = ANY(ci.languages)
+      FROM "ReviewChecklistEmbedding" e
+      JOIN "ReviewChecklist" rc ON rc.id = e."reviewChecklistId"
+      WHERE $2 = ANY(rc.languages)
       ORDER BY e.vector <=> $1::vector
       LIMIT $3`;
     params.push(language, limit);
   } else {
     query = `
-      SELECT ci.id, ci.description, ci.severity, ci.category, ci.languages,
-             ci."filePatterns", ci.source,
-             (SELECT COUNT(*)::int FROM "Reference" r WHERE r."checklistItemId" = ci.id) as "referenceCount",
+      SELECT rc.id, rc.description, rc.severity, rc.category, rc.languages,
+             rc."filePatterns", rc.source,
+             (SELECT COUNT(*)::int FROM "Reference" r WHERE r."reviewChecklistId" = rc.id) as "referenceCount",
              1 - (e.vector <=> $1::vector) as similarity
-      FROM "Embedding" e
-      JOIN "ChecklistItem" ci ON ci.id = e."checklistItemId"
+      FROM "ReviewChecklistEmbedding" e
+      JOIN "ReviewChecklist" rc ON rc.id = e."reviewChecklistId"
       ORDER BY e.vector <=> $1::vector
       LIMIT $2`;
     params.push(limit);

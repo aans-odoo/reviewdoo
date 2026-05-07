@@ -9,7 +9,7 @@ import {
   addReference,
   removeReference,
   semanticSearch,
-} from '../../services/checklistItemService.js';
+} from '../../services/reviewChecklistService.js';
 import { authMiddleware } from '../../middleware/auth.js';
 import { validateBody } from '../../middleware/validation.js';
 
@@ -124,7 +124,7 @@ router.put('/:id', validateBody(validateUpdateBody), async (req: Request, res: R
 router.delete('/:id', async (req: Request, res: Response, next: NextFunction) => {
   try {
     await deleteItem(req.params.id as string);
-    res.json({ message: 'Checklist item deleted successfully' });
+    res.json({ message: 'Review checklist deleted successfully' });
   } catch (err) {
     next(err);
   }

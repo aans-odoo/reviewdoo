@@ -28,11 +28,11 @@ model User {
   createdAt           DateTime  @default(now())
   updatedAt           DateTime  @updatedAt
 
-  aiModelConfigs        AIModelConfig[]
-  createdChecklistItems ChecklistItem[] @relation("ChecklistItemCreatedBy")
-  updatedChecklistItems ChecklistItem[] @relation("ChecklistItemUpdatedBy")
-  createdGuidelines     Guideline[]     @relation("GuidelineCreatedBy")
-  updatedGuidelines     Guideline[]     @relation("GuidelineUpdatedBy")
+  aiModelConfigs          AIModelConfig[]
+  createdReviewChecklists ReviewChecklist[] @relation("ReviewChecklistCreatedBy")
+  updatedReviewChecklists ReviewChecklist[] @relation("ReviewChecklistUpdatedBy")
+  createdGuidelines       Guideline[]       @relation("GuidelineCreatedBy")
+  updatedGuidelines       Guideline[]       @relation("GuidelineUpdatedBy")
 
   @@index([email])
   @@index([inviteToken])
@@ -67,26 +67,26 @@ model Author {
   @@index([platform])
 }
 
-model ChecklistItem {
-  id            String              @id @default(uuid())
+model ReviewChecklist {
+  id            String                    @id @default(uuid())
   description   String
   severity      Severity
   category      Category
   languages     String[]
   filePatterns  String[]
-  source        ChecklistItemSource @default(ingested)
-  upvoteCount   Int                 @default(0)
-  downvoteCount Int                 @default(0)
+  source        ReviewChecklistSource     @default(ingested)
+  upvoteCount   Int                       @default(0)
+  downvoteCount Int                       @default(0)
   repositoryId  String?
   teamId        String?
   createdById   String?
-  createdBy     User?               @relation("ChecklistItemCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  createdBy     User?                     @relation("ReviewChecklistCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
   updatedById   String?
-  updatedBy     User?               @relation("ChecklistItemUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
-  createdAt     DateTime            @default(now())
-  updatedAt     DateTime            @updatedAt
+  updatedBy     User?                     @relation("ReviewChecklistUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  createdAt     DateTime                  @default(now())
+  updatedAt     DateTime                  @updatedAt
   references    Reference[]
-  embedding     Embedding?
+  embedding     ReviewChecklistEmbedding?
 
   @@index([severity])
   @@index([category])
@@ -96,15 +96,15 @@ model ChecklistItem {
 }
 
 model Reference {
-  id              String        @id @default(uuid())
-  url             String
-  description     String?
-  contributorUser String?
-  checklistItemId String
-  checklistItem   ChecklistItem @relation(fields: [checklistItemId], references: [id], onDelete: Cascade)
-  createdAt       DateTime      @default(now())
+  id                String          @id @default(uuid())
+  url               String
+  description       String?
+  contributorUser   String?
+  reviewChecklistId String
+  reviewChecklist   ReviewChecklist @relation(fields: [reviewChecklistId], references: [id], onDelete: Cascade)
+  createdAt         DateTime        @default(now())
 
-  @@index([checklistItemId])
+  @@index([reviewChecklistId])
 }
 
 model Tag {
@@ -167,14 +167,14 @@ model AIModelConfig {
   @@index([userId, usageType, isActive])
 }
 
-model Embedding {
-  id              String                @id @default(uuid())
-  vector          Unsupported("vector")
-  checklistItemId String                @unique
-  checklistItem   ChecklistItem         @relation(fields: [checklistItemId], references: [id], onDelete: Cascade)
-  createdAt       DateTime              @default(now())
+model ReviewChecklistEmbedding {
+  id                String                @id @default(uuid())
+  vector            Unsupported("vector")
+  reviewChecklistId String                @unique
+  reviewChecklist   ReviewChecklist       @relation(fields: [reviewChecklistId], references: [id], onDelete: Cascade)
+  createdAt         DateTime              @default(now())
 
-  @@index([checklistItemId])
+  @@index([reviewChecklistId])
 }
 
 model GuidelineEmbedding {
@@ -205,7 +205,7 @@ enum Category {
   other
 }
 
-enum ChecklistItemSource {
+enum ReviewChecklistSource {
   ingested
   manual
 }

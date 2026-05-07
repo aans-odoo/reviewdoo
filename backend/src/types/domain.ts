@@ -29,7 +29,7 @@ export interface RawCommentInput {
 
 export interface ProcessingResult {
   action: "created" | "deduplicated" | "failed";
-  checklistItemId?: string;
+  reviewChecklistId?: string;
   referenceId?: string;
   error?: string;
 }

@@ -23,7 +23,7 @@ function severityRank(severity: string): number {
 
 function buildInstructionHeader(request: PromptRequest): string {
   const lines: string[] = [
-    'You are reviewing a pull request. Follow the checklist items and guidelines below to provide a thorough code review.',
+    'You are reviewing a pull request. Follow the review checklists and guidelines below to provide a thorough code review.',
     '',
     '## Instructions',
     'First, fetch the PR diff using git commands:',
@@ -37,7 +37,7 @@ function buildInstructionHeader(request: PromptRequest): string {
 
   lines.push(
     '',
-    'Then review the diff against each checklist item and guideline below. Flag any violations with their severity level.',
+    'Then review the diff against each review checklist and guideline below. Flag any violations with their severity level.',
     '',
   );
 
@@ -47,7 +47,7 @@ function buildInstructionHeader(request: PromptRequest): string {
 function buildChecklistSection(items: RankedChecklistItem[]): string {
   if (items.length === 0) return '';
 
-  const lines: string[] = ['## Checklist Items', ''];
+  const lines: string[] = ['## Review Checklists', ''];
 
   for (const item of items) {
     lines.push(`- **[${item.severity.toUpperCase()}]** ${item.description}`);
@@ -96,7 +96,7 @@ export async function generatePrompt(
     userId,
   );
 
-  const allChecklist = [...retrievalResult.checklistItems]
+  const allChecklist = [...retrievalResult.reviewChecklists]
     .sort((a, b) => severityRank(a.severity) - severityRank(b.severity));
 
   const allGuidelines = [...retrievalResult.guidelines]
@@ -149,7 +149,7 @@ export async function generatePrompt(
   return {
     prompt,
     metadata: {
-      checklistItemCount: includedChecklist.length,
+      reviewChecklistCount: includedChecklist.length,
       guidelineCount: includedGuidelines.length,
       tokenCount: countTokens(prompt),
       truncated,

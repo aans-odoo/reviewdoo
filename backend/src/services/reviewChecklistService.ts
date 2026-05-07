@@ -9,7 +9,7 @@ function mapCategoryToPrisma(category: string): string {
   return category === 'error-handling' ? 'error_handling' : category;
 }
 
-interface CreateChecklistItemInput {
+interface CreateReviewChecklistInput {
   description: string;
   severity: string;
   category: string;
@@ -18,7 +18,7 @@ interface CreateChecklistItemInput {
   references?: Array<{ url: string; description?: string }>;
 }
 
-interface UpdateChecklistItemInput {
+interface UpdateReviewChecklistInput {
   description?: string;
   severity?: string;
   category?: string;
@@ -41,12 +41,12 @@ interface SemanticSearchParams {
   limit?: number;
 }
 
-export async function create(input: CreateChecklistItemInput, userId: string) {
+export async function create(input: CreateReviewChecklistInput, userId: string) {
   const provider = await getActiveProvider(userId, 'embedding');
   const vector = await provider.generateEmbedding(input.description);
   const vectorStr = `[${vector.join(',')}]`;
 
-  const checklistItem = await prisma.checklistItem.create({
+  const reviewChecklist = await prisma.reviewChecklist.create({
     data: {
       description: input.description,
       severity: input.severity as any,
@@ -72,19 +72,19 @@ export async function create(input: CreateChecklistItemInput, userId: string) {
   });
 
   await prisma.$executeRawUnsafe(
-    `INSERT INTO "Embedding" (id, vector, "checklistItemId", "createdAt")
+    `INSERT INTO "ReviewChecklistEmbedding" (id, vector, "reviewChecklistId", "createdAt")
      VALUES (gen_random_uuid(), $1::vector, $2, NOW())`,
     vectorStr,
-    checklistItem.id
+    reviewChecklist.id
   );
 
-  return checklistItem;
+  return reviewChecklist;
 }
 
-export async function update(id: string, input: UpdateChecklistItemInput, userId: string) {
-  const existing = await prisma.checklistItem.findUnique({ where: { id } });
+export async function update(id: string, input: UpdateReviewChecklistInput, userId: string) {
+  const existing = await prisma.reviewChecklist.findUnique({ where: { id } });
   if (!existing) {
-    throw new NotFoundError('Checklist item not found');
+    throw new NotFoundError('Review checklist not found');
   }
 
   const data: Record<string, unknown> = { updatedById: userId };
@@ -95,7 +95,7 @@ export async function update(id: string, input: UpdateChecklistItemInput, userId
   if (input.languages !== undefined) data.languages = input.languages;
   if (input.filePatterns !== undefined) data.filePatterns = input.filePatterns;
 
-  const updated = await prisma.checklistItem.update({
+  const updated = await prisma.reviewChecklist.update({
     where: { id },
     data,
     include: {
@@ -111,11 +111,11 @@ export async function update(id: string, input: UpdateChecklistItemInput, userId
     const vectorStr = `[${vector.join(',')}]`;
 
     await prisma.$executeRawUnsafe(
-      `DELETE FROM "Embedding" WHERE "checklistItemId" = $1`,
+      `DELETE FROM "ReviewChecklistEmbedding" WHERE "reviewChecklistId" = $1`,
       id
     );
     await prisma.$executeRawUnsafe(
-      `INSERT INTO "Embedding" (id, vector, "checklistItemId", "createdAt")
+      `INSERT INTO "ReviewChecklistEmbedding" (id, vector, "reviewChecklistId", "createdAt")
        VALUES (gen_random_uuid(), $1::vector, $2, NOW())`,
       vectorStr,
       id
@@ -126,16 +126,16 @@ export async function update(id: string, input: UpdateChecklistItemInput, userId
 }
 
 export async function deleteItem(id: string) {
-  const existing = await prisma.checklistItem.findUnique({ where: { id } });
+  const existing = await prisma.reviewChecklist.findUnique({ where: { id } });
   if (!existing) {
-    throw new NotFoundError('Checklist item not found');
+    throw new NotFoundError('Review checklist not found');
   }
 
-  await prisma.checklistItem.delete({ where: { id } });
+  await prisma.reviewChecklist.delete({ where: { id } });
 }
 
 export async function getById(id: string) {
-  const item = await prisma.checklistItem.findUnique({
+  const item = await prisma.reviewChecklist.findUnique({
     where: { id },
     include: {
       references: true,
@@ -145,7 +145,7 @@ export async function getById(id: string) {
   });
 
   if (!item) {
-    throw new NotFoundError('Checklist item not found');
+    throw new NotFoundError('Review checklist not found');
   }
 
   return item;
@@ -156,7 +156,7 @@ export async function list(params: ListParams) {
   const pageSize = params.pageSize ?? 20;
   const skip = (page - 1) * pageSize;
 
-  const where: Prisma.ChecklistItemWhereInput = {};
+  const where: Prisma.ReviewChecklistWhereInput = {};
 
   if (params.language) {
     where.languages = { has: params.language };
@@ -183,7 +183,7 @@ export async function list(params: ListParams) {
   }
 
   const [items, total] = await Promise.all([
-    prisma.checklistItem.findMany({
+    prisma.reviewChecklist.findMany({
       where,
       skip,
       take: pageSize,
@@ -192,7 +192,7 @@ export async function list(params: ListParams) {
         _count: { select: { references: true } },
       },
     }),
-    prisma.checklistItem.count({ where }),
+    prisma.reviewChecklist.count({ where }),
   ]);
 
   return {
@@ -216,19 +216,19 @@ export async function list(params: ListParams) {
 }
 
 export async function addReference(
-  checklistItemId: string,
+  reviewChecklistId: string,
   input: { url: string; description?: string }
 ) {
-  const item = await prisma.checklistItem.findUnique({ where: { id: checklistItemId } });
+  const item = await prisma.reviewChecklist.findUnique({ where: { id: reviewChecklistId } });
   if (!item) {
-    throw new NotFoundError('Checklist item not found');
+    throw new NotFoundError('Review checklist not found');
   }
 
   return prisma.reference.create({
     data: {
       url: input.url,
       description: input.description,
-      checklistItemId,
+      reviewChecklistId,
     },
   });
 }
@@ -276,10 +276,10 @@ export async function semanticSearch(
       similarity: number;
     }>
   >(
-    `SELECT ci.id, ci.description, ci.severity, ci.category, ci.languages, ci."filePatterns", ci.source,
+    `SELECT rc.id, rc.description, rc.severity, rc.category, rc.languages, rc."filePatterns", rc.source,
             1 - (e.vector <=> $1::vector) as similarity
-     FROM "Embedding" e
-     JOIN "ChecklistItem" ci ON ci.id = e."checklistItemId"
+     FROM "ReviewChecklistEmbedding" e
+     JOIN "ReviewChecklist" rc ON rc.id = e."reviewChecklistId"
      ORDER BY e.vector <=> $1::vector
      LIMIT $2`,
     vectorStr,

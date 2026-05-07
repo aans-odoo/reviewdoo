@@ -86,7 +86,7 @@ export interface RetrievalRequest {
 }
 
 export interface RetrievalResponse {
-  checklistItems: RankedChecklistItem[];
+  reviewChecklists: RankedChecklistItem[];
   guidelines: RankedGuideline[];
   metadata: {
     totalCandidates: number;
@@ -159,7 +159,7 @@ export interface PromptRequest {
 export interface PromptResponse {
   prompt: string;
   metadata: {
-    checklistItemCount: number;
+    reviewChecklistCount: number;
     guidelineCount: number;
     tokenCount: number;
     truncated: boolean;

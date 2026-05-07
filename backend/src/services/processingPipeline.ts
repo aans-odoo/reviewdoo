@@ -80,37 +80,37 @@ export async function processComment(
 
     // Check for duplicates using cosine similarity via pgvector
     const similar = await prisma.$queryRawUnsafe<
-      Array<{ checklistItemId: string; similarity: number }>
+      Array<{ reviewChecklistId: string; similarity: number }>
     >(
-      `SELECT "checklistItemId", 1 - (vector <=> $1::vector) as similarity
-       FROM "Embedding"
+      `SELECT "reviewChecklistId", 1 - (vector <=> $1::vector) as similarity
+       FROM "ReviewChecklistEmbedding"
        ORDER BY vector <=> $1::vector
        LIMIT 1`,
       vectorStr
     );
 
     if (similar.length > 0 && similar[0].similarity >= similarityThreshold) {
-      // Duplicate found — add reference to existing checklist item
-      const existingItemId = similar[0].checklistItemId;
+      // Duplicate found — add reference to existing review checklist
+      const existingItemId = similar[0].reviewChecklistId;
 
       const reference = await prisma.reference.create({
         data: {
           url: input.commentUrl,
           description: insight.description,
           contributorUser: input.authorUsername,
-          checklistItemId: existingItemId,
+          reviewChecklistId: existingItemId,
         },
       });
 
       return {
         action: 'deduplicated',
-        checklistItemId: existingItemId,
+        reviewChecklistId: existingItemId,
         referenceId: reference.id,
       };
     }
 
-    // No duplicate — create new checklist item with embedding and reference
-    const checklistItem = await prisma.checklistItem.create({
+    // No duplicate — create new review checklist with embedding and reference
+    const reviewChecklist = await prisma.reviewChecklist.create({
       data: {
         description: insight.description,
         severity: insight.severity,
@@ -134,16 +134,16 @@ export async function processComment(
 
     // Store the embedding using raw SQL since Prisma doesn't support vector type directly
     await prisma.$executeRawUnsafe(
-      `INSERT INTO "Embedding" (id, vector, "checklistItemId", "createdAt")
+      `INSERT INTO "ReviewChecklistEmbedding" (id, vector, "reviewChecklistId", "createdAt")
        VALUES (gen_random_uuid(), $1::vector, $2, NOW())`,
       vectorStr,
-      checklistItem.id
+      reviewChecklist.id
     );
 
     return {
       action: 'created',
-      checklistItemId: checklistItem.id,
-      referenceId: checklistItem.references[0].id,
+      reviewChecklistId: reviewChecklist.id,
+      referenceId: reviewChecklist.references[0].id,
     };
   } catch (error) {
     if (error instanceof AIProviderError) {
