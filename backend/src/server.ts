@@ -31,7 +31,7 @@ app.use(errorHandler);
 // gives us the configured Express `app` without occupying a real port. Both
 // `npm run dev` (tsx) and `npm start` (node dist/server.js) leave NODE_ENV
 // unset or set to "development"/"production", so the listen path is preserved.
-if (process.env.NODE_ENV !== 'test') {
+if (process.env.NODE_ENV !== 'test' && !process.env.VERCEL) {
   const config = getConfig();
   app.listen(config.port, () => {
     console.log(`Server running on port ${config.port}`);
