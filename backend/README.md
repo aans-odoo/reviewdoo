@@ -135,7 +135,7 @@ All endpoints are prefixed with `/api/v1`.
 
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
-| `POST` | `/webhooks/:platform` | Signature | Receive webhook events (github, gitlab) |
+| `POST` | `/webhooks/github` | Signature | Receive GitHub webhook events |
 
 ### Retrieval API
 
@@ -147,7 +147,41 @@ All endpoints are prefixed with `/api/v1`.
 
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
+| `GET` | `/prompt-generator/types` | JWT | List registered prompt types and their input fields |
 | `POST` | `/prompt-generator` | JWT | Generate review prompt for AI IDE |
+
+## MCP Server
+
+Reviewdoo exposes a Model Context Protocol server at `POST /mcp` that AI IDEs (Antigravity, Codex, Kiro, Claude Desktop with remote support) can register as a tool source. The endpoint is **open and unauthenticated** — operators should restrict network access to `/mcp` if the backend is exposed to the public internet (firewall, VPN, reverse proxy, etc.).
+
+Two tools are registered:
+
+| Tool | Purpose |
+|------|---------|
+| `list_guideline_tags` | Returns every tag in the system with a count of guidelines per tag. Pass no arguments. |
+| `get_guidelines_by_tags` | Returns the guidelines associated with the requested tag names (logical OR, deduplicated). Accepts `{ "tags": ["javascript", "general"] }`. Pass `__untagged__` to retrieve guidelines with no tags. |
+
+The transport is the SDK's [Streamable HTTP transport](https://modelcontextprotocol.io/specification/draft/basic/transports#streamable-http) in stateless mode. Only `POST` is accepted; other methods return `405`.
+
+### Test with curl
+
+```bash
+# List both tools
+curl -X POST http://localhost:3000/mcp \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","method":"tools/list","id":1}'
+
+# Call list_guideline_tags
+curl -X POST http://localhost:3000/mcp \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","method":"tools/call","params":{"name":"list_guideline_tags","arguments":{}},"id":2}'
+```
+
+The response is sent as Server-Sent Events; the JSON-RPC payload is in the `data:` line.
+
+For more on the MCP TypeScript SDK and the protocol, see the [official MCP documentation](https://modelcontextprotocol.io/) and the [SDK repository](https://github.com/modelcontextprotocol/typescript-sdk).
 
 ## Database
 

@@ -13,7 +13,6 @@ function validateCreateAuthorBody(body: unknown): string | null {
   const b = body as Record<string, unknown>;
   if (!b) return 'Request body is required';
   if (typeof b.username !== 'string' || !b.username.trim()) return 'username is required';
-  if (typeof b.platform !== 'string' || !b.platform.trim()) return 'platform is required';
   return null;
 }
 

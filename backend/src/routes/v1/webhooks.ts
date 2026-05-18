@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import { processComment } from '../../services/processingPipeline.js';
 import { UnauthorizedError, ValidationError } from '../../utils/errors.js';
-import type { RawCommentInput, ValidationResult } from '../../types/domain.js';
+import type { RawCommentInput } from '../../types/domain.js';
 
 const prisma = new PrismaClient();
 const router = Router();
@@ -30,32 +30,7 @@ function verifyGitHubSignature(rawBody: Buffer, signatureHeader: string | undefi
   }
 }
 
-function verifyGitLabSignature(_rawBody: Buffer, tokenHeader: string | undefined): boolean {
-  if (!WEBHOOK_SECRET) return true;
-  if (!tokenHeader) return false;
-
-  try {
-    return crypto.timingSafeEqual(
-      Buffer.from(WEBHOOK_SECRET),
-      Buffer.from(tokenHeader),
-    );
-  } catch {
-    return false;
-  }
-}
-
-function verifySignature(platform: string, rawBody: Buffer, headers: Record<string, string | string[] | undefined>): boolean {
-  switch (platform) {
-    case 'github':
-      return verifyGitHubSignature(rawBody, headers['x-hub-signature-256'] as string | undefined);
-    case 'gitlab':
-      return verifyGitLabSignature(rawBody, headers['x-gitlab-token'] as string | undefined);
-    default:
-      return false;
-  }
-}
-
-function extractGitHubComment(payload: Record<string, any>): ValidationResult {
+function extractGitHubComment(payload: Record<string, any>): { valid: boolean; comment?: RawCommentInput; error?: string } {
   const comment = payload.comment;
   if (!comment || typeof comment.body !== 'string') {
     return { valid: false, error: 'Missing or invalid comment body' };
@@ -89,57 +64,6 @@ function extractGitHubComment(payload: Record<string, any>): ValidationResult {
   };
 }
 
-function extractGitLabComment(payload: Record<string, any>): ValidationResult {
-  const note = payload.object_attributes;
-  if (!note || typeof note.note !== 'string') {
-    return { valid: false, error: 'Missing or invalid note body' };
-  }
-
-  const authorUsername = payload.user?.username;
-  if (typeof authorUsername !== 'string') {
-    return { valid: false, error: 'Missing comment author username' };
-  }
-
-  const prUrl = payload.merge_request?.url;
-  if (typeof prUrl !== 'string') {
-    return { valid: false, error: 'Missing merge request URL' };
-  }
-
-  const commentUrl = note.url;
-  if (typeof commentUrl !== 'string') {
-    return { valid: false, error: 'Missing comment URL' };
-  }
-
-  return {
-    valid: true,
-    comment: {
-      body: note.note,
-      authorUsername,
-      prUrl,
-      commentUrl,
-      platform: 'gitlab',
-      timestamp: new Date(),
-    },
-  };
-}
-
-function extractComment(platform: string, payload: unknown): ValidationResult {
-  if (!payload || typeof payload !== 'object') {
-    return { valid: false, error: 'Payload must be a JSON object' };
-  }
-
-  const body = payload as Record<string, any>;
-
-  switch (platform) {
-    case 'github':
-      return extractGitHubComment(body);
-    case 'gitlab':
-      return extractGitLabComment(body);
-    default:
-      return { valid: false, error: `Unsupported platform: ${platform}` };
-  }
-}
-
 async function processWebhookAsync(comment: RawCommentInput, logId: string): Promise<void> {
   try {
     await prisma.ingestionLog.update({
@@ -151,7 +75,7 @@ async function processWebhookAsync(comment: RawCommentInput, logId: string): Pro
       where: {
         username_platform: {
           username: comment.authorUsername,
-          platform: comment.platform,
+          platform: 'github',
         },
       },
       update: {
@@ -160,7 +84,7 @@ async function processWebhookAsync(comment: RawCommentInput, logId: string): Pro
       },
       create: {
         username: comment.authorUsername,
-        platform: comment.platform,
+        platform: 'github',
         commentCount: 1,
         lastIngested: new Date(),
       },
@@ -204,18 +128,20 @@ async function processWebhookAsync(comment: RawCommentInput, logId: string): Pro
   }
 }
 
-router.post('/:platform', async (req: Request, res: Response, next: NextFunction) => {
-  const platform = req.params.platform as string;
-
+router.post('/github', async (req: Request, res: Response, next: NextFunction) => {
   try {
     // Signature verification
     const rawBody = (req as any).rawBody as Buffer | undefined;
-    if (rawBody && !verifySignature(platform, rawBody, req.headers)) {
+    if (rawBody && !verifyGitHubSignature(rawBody, req.headers['x-hub-signature-256'] as string | undefined)) {
       throw new UnauthorizedError('Invalid webhook signature');
     }
 
     // Payload validation
-    const result = extractComment(platform, req.body);
+    if (!req.body || typeof req.body !== 'object') {
+      throw new ValidationError('Payload must be a JSON object');
+    }
+
+    const result = extractGitHubComment(req.body as Record<string, any>);
     if (!result.valid || !result.comment) {
       throw new ValidationError(result.error || 'Invalid webhook payload');
     }
@@ -224,8 +150,8 @@ router.post('/:platform', async (req: Request, res: Response, next: NextFunction
     const log = await prisma.ingestionLog.create({
       data: {
         status: 'pending',
-        source: `webhook:${platform}`,
-        platform,
+        source: 'webhook:github',
+        platform: 'github',
       },
     });
 

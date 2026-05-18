@@ -15,8 +15,8 @@ interface FetchedComment {
 }
 
 /**
- * Stub that simulates fetching a page of historical PR comments from a platform API.
- * In a real implementation this would call the GitHub/GitLab/Bitbucket API.
+ * Stub that simulates fetching a page of historical PR comments from the GitHub API.
+ * In a real implementation this would call the GitHub API.
  * Returns an empty array to indicate no more comments.
  */
 async function fetchCommentsPage(

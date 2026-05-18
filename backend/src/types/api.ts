@@ -145,23 +145,53 @@ export interface AIModelConfigResponse {
 
 export interface CreateAuthorInput {
   username: string;
-  platform: string;
 }
 
 export interface PromptRequest {
-  prNumber?: string;
-  branchName?: string;
-  repository?: string;
-  files?: string[];
-  tokenBudget?: number;
+  /** Id of the registered prompt type (e.g. `single-commit-review`). */
+  typeId: string;
+  /**
+   * Raw input dictionary validated against the prompt type's Zod schema.
+   * Shape varies per prompt type; the frontend obtains the field list from
+   * `GET /api/v1/prompt-generator/types`.
+   */
+  input?: Record<string, unknown>;
 }
 
 export interface PromptResponse {
   prompt: string;
   metadata: {
-    reviewChecklistCount: number;
-    guidelineCount: number;
+    /** Id of the prompt type that produced this prompt. */
+    promptTypeId: string;
+    /** Human-readable name of the prompt type. */
+    promptTypeName: string;
+    /** MCP tool names this prompt instructs the IDE to call. */
+    mcpToolNames: ['list_guideline_tags', 'get_guidelines_by_tags'];
+    /** Approximate token count of the produced prompt. */
     tokenCount: number;
-    truncated: boolean;
+    /** Legacy field, always 0 in the registry-driven flow. */
+    reviewChecklistCount: 0;
+    /** Legacy field, always 0 in the registry-driven flow. */
+    guidelineCount: 0;
+    /** Legacy field, always false in the registry-driven flow. */
+    truncated: false;
   };
+}
+
+/** Form-field hint the frontend uses to render a prompt type's dynamic form. */
+export interface PromptFieldDescriptor {
+  /** Input key — must match a key in the prompt type's input schema. */
+  name: string;
+  label: string;
+  placeholder?: string;
+  required: boolean;
+  helpText?: string;
+}
+
+/** Descriptor returned by `GET /api/v1/prompt-generator/types`. */
+export interface PromptTypeDescriptor {
+  id: string;
+  name: string;
+  description: string;
+  fields: PromptFieldDescriptor[];
 }

@@ -5,17 +5,13 @@ import type { CreateAuthorInput } from '../types/api.js';
 
 const prisma = new PrismaClient();
 
-const VALID_PLATFORMS = ['github', 'gitlab', 'bitbucket'] as const;
+const PLATFORM = 'github';
 
 function validateAuthorInput(input: CreateAuthorInput) {
   const errors: Record<string, string> = {};
 
   if (!input.username || typeof input.username !== 'string' || input.username.trim().length === 0) {
     errors.username = 'Username must be a non-empty string';
-  }
-
-  if (!input.platform || !VALID_PLATFORMS.includes(input.platform as typeof VALID_PLATFORMS[number])) {
-    errors.platform = `Platform must be one of: ${VALID_PLATFORMS.join(', ')}`;
   }
 
   if (Object.keys(errors).length > 0) {
@@ -27,20 +23,19 @@ export async function createAuthor(input: CreateAuthorInput, userId: string) {
   validateAuthorInput(input);
 
   const username = input.username.trim();
-  const platform = input.platform;
 
   const existing = await prisma.author.findUnique({
-    where: { username_platform: { username, platform } },
+    where: { username_platform: { username, platform: PLATFORM } },
   });
 
   if (existing) {
     throw new ConflictError(
-      `An author with username "${username}" already exists on platform "${platform}"`
+      `An author with username "${username}" already exists`
     );
   }
 
   const author = await prisma.author.create({
-    data: { username, platform },
+    data: { username, platform: PLATFORM },
   });
 
   // Enqueue historical ingestion job for the new author

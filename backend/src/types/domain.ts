@@ -33,9 +33,3 @@ export interface ProcessingResult {
   referenceId?: string;
   error?: string;
 }
-
-export interface ValidationResult {
-  valid: boolean;
-  comment?: RawCommentInput;
-  error?: string;
-}

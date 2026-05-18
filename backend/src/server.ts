@@ -1,11 +1,16 @@
 import express from 'express';
 import cors from 'cors';
+import morgan from 'morgan';
 import { getConfig } from './config/index.js';
 import { getCorsOptions } from './config/cors.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import routes from './routes/index.js';
+import mcpRoutes from './routes/mcp.js';
 
 const app = express();
+
+// HTTP request logging
+app.use(morgan('dev'));
 
 app.use(express.json({
   verify: (req, _res, buf) => {
@@ -16,11 +21,21 @@ app.use(cors(getCorsOptions()));
 
 app.use('/api/v1', routes);
 
+app.use('/mcp', mcpRoutes);
+
 app.use(errorHandler);
 
-const config = getConfig();
-app.listen(config.port, () => {
-  console.log(`Server running on port ${config.port}`);
-});
+// Only bind the HTTP listener outside of tests. Vitest sets NODE_ENV=test by
+// default, so importing this module from supertest-based integration tests
+// gives us the configured Express `app` without occupying a real port. Both
+// `npm run dev` (tsx) and `npm start` (node dist/server.js) leave NODE_ENV
+// unset or set to "development"/"production", so the listen path is preserved.
+if (process.env.NODE_ENV !== 'test') {
+  const config = getConfig();
+  app.listen(config.port, () => {
+    console.log(`Server running on port ${config.port}`);
+    console.log('MCP endpoint mounted at /mcp (open, no auth required)');
+  });
+}
 
 export default app;

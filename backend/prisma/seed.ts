@@ -80,18 +80,7 @@ async function main() {
     },
   });
 
-  await prisma.author.upsert({
-    where: { username_platform: { username: 'tanuki', platform: 'gitlab' } },
-    update: {},
-    create: {
-      username: 'tanuki',
-      platform: 'gitlab',
-      displayName: 'GitLab Tanuki',
-      commentCount: 0,
-    },
-  });
-
-  console.log('  ✓ Created 2 authors');
+  console.log('  ✓ Created 1 author');
 
   // --- Tags (replacing guideline sets) ---
   console.log('Creating tags...');
@@ -119,43 +108,37 @@ async function main() {
   // --- AI Model Configs ---
   console.log('Creating AI model configs...');
 
-  await prisma.aIModelConfig.upsert({
-    where: {
-      userId_usageType_isActive: {
-        userId: adminUser.id,
+  const existingEmbeddingConfig = await prisma.aIModelConfig.findFirst({
+    where: { userId: adminUser.id, usageType: 'embedding', isActive: true },
+  });
+  if (!existingEmbeddingConfig) {
+    await prisma.aIModelConfig.create({
+      data: {
+        providerName: 'gemini',
+        modelId: 'text-embedding-004',
+        encryptedKey: seedEncrypt('sample-gemini-api-key-for-dev'),
         usageType: 'embedding',
         isActive: true,
-      },
-    },
-    update: {},
-    create: {
-      providerName: 'gemini',
-      modelId: 'text-embedding-004',
-      encryptedKey: seedEncrypt('sample-gemini-api-key-for-dev'),
-      usageType: 'embedding',
-      isActive: true,
-      userId: adminUser.id,
-    },
-  });
-
-  await prisma.aIModelConfig.upsert({
-    where: {
-      userId_usageType_isActive: {
         userId: adminUser.id,
+      },
+    });
+  }
+
+  const existingProcessingConfig = await prisma.aIModelConfig.findFirst({
+    where: { userId: adminUser.id, usageType: 'processing', isActive: true },
+  });
+  if (!existingProcessingConfig) {
+    await prisma.aIModelConfig.create({
+      data: {
+        providerName: 'openrouter',
+        modelId: 'google/gemini-2.0-flash-exp:free',
+        encryptedKey: seedEncrypt('sample-openrouter-api-key-for-dev'),
         usageType: 'processing',
         isActive: true,
+        userId: adminUser.id,
       },
-    },
-    update: {},
-    create: {
-      providerName: 'openrouter',
-      modelId: 'google/gemini-2.0-flash-exp:free',
-      encryptedKey: seedEncrypt('sample-openrouter-api-key-for-dev'),
-      usageType: 'processing',
-      isActive: true,
-      userId: adminUser.id,
-    },
-  });
+    });
+  }
 
   console.log('  ✓ Created 2 AI model configs for admin user');
 
