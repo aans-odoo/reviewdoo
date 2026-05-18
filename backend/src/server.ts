@@ -13,6 +13,7 @@ const app = express();
 app.use(morgan('dev'));
 
 app.use(express.json({
+  limit: '50mb',
   verify: (req, _res, buf) => {
     (req as any).rawBody = buf;
   },

@@ -234,6 +234,134 @@ export async function semanticSearch(
   }));
 }
 
+// --- Export/Import operations ---
+
+interface ExportedGuideline {
+  content: string;
+  severity: string;
+  tags: string[]; // tag names
+  embedding?: number[]; // pre-computed vector
+}
+
+export async function exportGuidelines(): Promise<ExportedGuideline[]> {
+  const guidelines = await prisma.guideline.findMany({
+    include: { tags: true },
+    orderBy: { createdAt: 'asc' },
+  });
+
+  // Fetch embeddings as raw vectors
+  const embeddings = await prisma.$queryRawUnsafe<
+    Array<{ guidelineId: string; vector: string }>
+  >(
+    `SELECT "guidelineId", vector::text FROM "GuidelineEmbedding"`
+  );
+
+  const embeddingMap = new Map<string, number[]>();
+  for (const row of embeddings) {
+    // vector::text returns "[0.1,0.2,...]"
+    const nums = row.vector
+      .replace(/^\[/, '')
+      .replace(/\]$/, '')
+      .split(',')
+      .map(Number);
+    embeddingMap.set(row.guidelineId, nums);
+  }
+
+  return guidelines.map((g) => ({
+    content: g.content,
+    severity: g.severity,
+    tags: g.tags.map((t) => t.name),
+    embedding: embeddingMap.get(g.id),
+  }));
+}
+
+export async function importGuidelines(
+  data: ExportedGuideline[],
+  userId: string,
+  options: { skipDuplicates?: boolean; generateMissingEmbeddings?: boolean } = {}
+) {
+  const { skipDuplicates = true, generateMissingEmbeddings = true } = options;
+
+  // Only load AI provider if we actually need to generate embeddings
+  const needsProvider = generateMissingEmbeddings && data.some((g) => !g.embedding);
+  let provider: Awaited<ReturnType<typeof getActiveProvider>> | null = null;
+  if (needsProvider) {
+    provider = await getActiveProvider(userId, 'embedding');
+  }
+
+  // Resolve all unique tag names → ensure they exist
+  const allTagNames = [...new Set(data.flatMap((g) => g.tags))];
+  const tagMap = new Map<string, string>(); // name → id
+
+  for (const name of allTagNames) {
+    let tag = await prisma.tag.findUnique({ where: { name } });
+    if (!tag) {
+      tag = await prisma.tag.create({ data: { name } });
+    }
+    tagMap.set(name, tag.id);
+  }
+
+  let imported = 0;
+  let skipped = 0;
+  const errors: Array<{ index: number; content: string; error: string }> = [];
+
+  for (let i = 0; i < data.length; i++) {
+    const item = data[i];
+
+    // Check for duplicate by content if skipDuplicates
+    if (skipDuplicates) {
+      const existing = await prisma.guideline.findFirst({
+        where: { content: item.content },
+      });
+      if (existing) {
+        skipped++;
+        continue;
+      }
+    }
+
+    try {
+      const tagIds = item.tags.map((name) => tagMap.get(name)!).filter(Boolean);
+
+      const guideline = await prisma.guideline.create({
+        data: {
+          content: item.content,
+          severity: item.severity as any,
+          createdById: userId,
+          tags: tagIds.length > 0
+            ? { connect: tagIds.map((id) => ({ id })) }
+            : undefined,
+        },
+      });
+
+      // Use exported embedding or generate a new one
+      let vector = item.embedding;
+      if (!vector && generateMissingEmbeddings && provider) {
+        vector = await provider.generateEmbedding(item.content);
+      }
+
+      if (vector) {
+        const vectorStr = `[${vector.join(',')}]`;
+        await prisma.$executeRawUnsafe(
+          `INSERT INTO "GuidelineEmbedding" (id, vector, "guidelineId", "createdAt")
+           VALUES (gen_random_uuid(), $1::vector, $2, NOW())`,
+          vectorStr,
+          guideline.id
+        );
+      }
+
+      imported++;
+    } catch (err: any) {
+      errors.push({
+        index: i,
+        content: item.content.substring(0, 80),
+        error: err.message ?? 'Unknown error',
+      });
+    }
+  }
+
+  return { imported, skipped, errors, total: data.length };
+}
+
 // --- Tag operations ---
 
 export async function listTags() {

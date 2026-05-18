@@ -6,6 +6,8 @@ import {
   updateGuideline,
   deleteGuideline,
   semanticSearch,
+  exportGuidelines,
+  importGuidelines,
 } from '../../services/guidelineService.js';
 import { authMiddleware } from '../../middleware/auth.js';
 import { validateBody } from '../../middleware/validation.js';
@@ -94,6 +96,54 @@ router.post('/semantic-search', validateBody(validateSemanticSearchBody), async 
     const { query, limit, tagId } = req.body as { query: string; limit?: number; tagId?: string };
     const results = await semanticSearch(query, userId, { limit, tagId });
     res.json({ results });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/export', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const data = await exportGuidelines();
+    res.setHeader('Content-Disposition', 'attachment; filename="guidelines-export.json"');
+    res.json({ guidelines: data, exportedAt: new Date().toISOString(), version: 1 });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/import', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const userId = req.user!.id;
+    const { guidelines, skipDuplicates, generateMissingEmbeddings } = req.body as {
+      guidelines: Array<{ content: string; severity: string; tags: string[]; embedding?: number[] }>;
+      skipDuplicates?: boolean;
+      generateMissingEmbeddings?: boolean;
+    };
+
+    if (!Array.isArray(guidelines) || guidelines.length === 0) {
+      res.status(400).json({ error: { message: 'guidelines array is required and must not be empty' } });
+      return;
+    }
+
+    // Basic validation
+    for (let i = 0; i < guidelines.length; i++) {
+      const g = guidelines[i];
+      if (!g.content || typeof g.content !== 'string') {
+        res.status(400).json({ error: { message: `guidelines[${i}].content is required` } });
+        return;
+      }
+      if (!g.severity || typeof g.severity !== 'string') {
+        res.status(400).json({ error: { message: `guidelines[${i}].severity is required` } });
+        return;
+      }
+    }
+
+    const result = await importGuidelines(guidelines, userId, {
+      skipDuplicates: skipDuplicates ?? true,
+      generateMissingEmbeddings: generateMissingEmbeddings ?? true,
+    });
+
+    res.json(result);
   } catch (err) {
     next(err);
   }
