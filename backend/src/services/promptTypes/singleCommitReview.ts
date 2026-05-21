@@ -34,7 +34,7 @@ export function buildSingleCommitReviewPrompt(commitSha?: string): string {
 
   return `You are reviewing a single commit. Follow the steps below.
 
-## 1. Read the commit
+## 1. Read the commit in community folder
 Run: \`git show ${sha}\`.
 
 This shows you:
