@@ -44,7 +44,14 @@ npm run dev
 | `API_KEY` | No | — | API key for external tool access to Retrieval API |
 | `GEMINI_API_KEY` | No | — | Default Gemini API key (users configure their own via UI) |
 | `OPENROUTER_API_KEY` | No | — | Default OpenRouter API key (users configure their own via UI) |
-| `WEBHOOK_SECRET` | No | — | Secret for verifying webhook signatures (skip verification if not set) |
+| `WEBHOOK_SECRET` | No | — | Secret for verifying GitHub webhook signatures. Optional — the webhook handler is dormant unless this is set, and ongoing ingestion runs through polling regardless. Set this only if the operator has repo-admin access and wants the optional low-latency webhook path. |
+| `INGESTION_DEDUP_SIMILARITY_THRESHOLD` | No | `0.92` | Cosine-similarity threshold above which a new comment merges into an existing checklist. Must be strictly between 0 and 1. |
+| `INGESTION_HISTORICAL_PAGE_SIZE` | No | `100` | Page size used by the historical fetcher when calling platform search/list endpoints. |
+| `INGESTION_HISTORICAL_MAX_RETRIES` | No | `3` | Maximum retry attempts for transient errors (5xx, network) inside the historical fetch loop and the GitHub HTTP client. |
+| `INGESTION_PIPELINE_RETRIES` | No | `3` | Maximum retry attempts for transient errors inside a single pipeline stage (extract, embed, dedup). |
+| `INGESTION_POLLING_INTERVAL_MIN` | No | `10` | Cadence (in minutes) at which the polling scheduler walks tracked authors. |
+| `INGESTION_POLLING_LOOKBACK_BUFFER_MIN` | No | `60` | Extra lookback (in minutes) added to `Author.lastIngested` when computing each polling cycle's window. Guards against clock skew and late-arriving comments. |
+| `INGESTION_POLLING_ENABLED` | No | `true` | Whether the polling scheduler runs at all. Set to `false` only for tests or one-off operational scenarios. |
 
 ## API Endpoints
 
@@ -91,7 +98,10 @@ All endpoints are prefixed with `/api/v1`.
 |--------|------|------|-------------|
 | `GET` | `/authors` | JWT | List all authors with ingestion status |
 | `POST` | `/authors` | JWT | Create author (triggers historical ingestion) |
-| `DELETE` | `/authors/:id` | JWT | Delete author |
+| `DELETE` | `/authors/:id` | JWT + Admin | Delete author |
+| `POST` | `/authors/:id/refetch` | JWT + Admin | Re-enqueue a fresh historical ingestion job for the author |
+| `POST` | `/authors/:id/polling/pause` | JWT + Admin | Pause polling for the author (sets `pollingPaused=true`) |
+| `POST` | `/authors/:id/polling/resume` | JWT + Admin | Resume polling for the author (sets `pollingPaused=false`) |
 
 ### Checklist Items
 
@@ -130,6 +140,29 @@ All endpoints are prefixed with `/api/v1`.
 |--------|------|------|-------------|
 | `GET` | `/ingestion-logs` | JWT | List logs (paginated, filterable by status/author) |
 | `GET` | `/ingestion-logs/:id` | JWT | Get log detail |
+| `GET` | `/ingestion-logs/:id/events` | JWT | List structured `IngestionEvent` rows for the run (paginated, filterable by `kind`) |
+
+### Ingestion Configuration (Admin Only)
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| `GET` | `/ingestion/github-config` | JWT + Admin | Get the active `IngestionGitHubConfig` (credential masked) |
+| `PUT` | `/ingestion/github-config` | JWT + Admin | Create or update the active `IngestionGitHubConfig` (credential is encrypted at rest) |
+| `POST` | `/ingestion/github-config/test` | JWT + Admin | Run `validateCredential` against the supplied (or stored) credential without persisting anything |
+| `GET` | `/ingestion/ai-config` | JWT + Admin | Get the active `IngestionAIConfig` (processing + embedding `AIModelConfig` ids) |
+| `PUT` | `/ingestion/ai-config` | JWT + Admin | Create or update the active `IngestionAIConfig` |
+| `GET` | `/ingestion/ai-config/health` | JWT + Admin | Resolve both providers and report whether they're usable for ingestion |
+| `GET` | `/ingestion/ai-config/options` | JWT + Admin | List `AIModelConfig` rows eligible to back ingestion (admin-owned, processing- or embedding-capable) |
+| `POST` | `/ingestion/backfill-reference-keys` | JWT + Admin | Backfill `(externalCommentId, commentKind)` on legacy `Reference` rows by parsing their stored URLs |
+| `GET` | `/ingestion/polling/status` | JWT + Admin | Per-author snapshot of polling health (last-run status, `lastIngested`, paused flag) |
+
+### Rejected Comments (Admin Only)
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| `GET` | `/rejected-comments` | JWT + Admin | List comments the Qualification Gate discarded (paginated, filterable by `verdictReason`, comment author, PR author, comment kind) |
+| `POST` | `/rejected-comments/:id/promote` | JWT + Admin | Override the gate verdict and run the comment through the rest of the pipeline (extract → embed → dedup → persist) |
+| `DELETE` | `/rejected-comments/:id` | JWT + Admin | Permanently delete a rejected comment |
 
 ### Webhooks
 
@@ -149,6 +182,56 @@ All endpoints are prefixed with `/api/v1`.
 |--------|------|------|-------------|
 | `GET` | `/prompt-generator/types` | JWT | List registered prompt types and their input fields |
 | `POST` | `/prompt-generator` | JWT | Generate review prompt for AI IDE |
+
+## Ingestion Pipeline
+
+The ingestion pipeline turns review feedback that tracked PR authors *receive* on their pull requests into reusable `ReviewChecklist` rows. End-to-end it has six stages: fetch (polling or webhooks) → qualification gate → extract → embed → dedup → persist. The frontend surfaces (Ingestion Configs, Ingestion Logs, Rejected Comments) at `/admin/ingestion` are the day-to-day operating UI; the endpoints above are the API.
+
+See `.kiro/specs/review-checklist-pipeline/design.md` for the full architecture, and [`docs/PLATFORM_ADAPTERS.md`](docs/PLATFORM_ADAPTERS.md) for how to add a new platform.
+
+### Two ingestion configs, both required
+
+The pipeline is driven by two singleton config rows that an admin sets up once:
+
+- **`IngestionGitHubConfig`** — the platform credential. Holds a GitHub PAT (or, in the future, a GitHub App installation token), an `allowedScopes` list (empty means "all repos the credential can read"), and the credential kind. Encrypted at rest with `ENCRYPTION_KEY`. Manage via `GET/PUT /ingestion/github-config`; verify via `POST /ingestion/github-config/test`.
+- **`IngestionAIConfig`** — points at two existing admin-owned `AIModelConfig` rows: one for *processing* (gate classification + extraction, must be a chat-completion model) and one for *embedding* (must be an embedding model). Manage via `GET/PUT /ingestion/ai-config`; check that both providers resolve via `GET /ingestion/ai-config/health`; list eligible configs via `GET /ingestion/ai-config/options`.
+
+Both configs are global to the deployment and admin-only. The pipeline never falls back to "the first active admin's keys" — that legacy webhook hack is removed; if either config is missing or unhealthy, ingestion runs fail with a deterministic error in `IngestionLog`.
+
+### Polling vs webhooks — polling is primary
+
+The default ongoing-ingestion path is **polling**. The scheduler (`backend/src/jobs/pollingScheduler.ts`) wakes every `INGESTION_POLLING_INTERVAL_MIN` minutes and walks every non-paused tracked author, asking the platform adapter for PRs updated since `Author.lastIngested - INGESTION_POLLING_LOOKBACK_BUFFER_MIN`. Each polling run produces an `IngestionLog` with `source='polling:github'` so admins can inspect what happened.
+
+This is the v1 deployment target because the operating team contributes to repos they don't own and so cannot configure GitHub webhooks (which need repo-admin access). Polling acceptably trades a few minutes of latency for "works for any contributor on any repo they can read."
+
+The **Webhook_Handler** at `POST /webhooks/github` is kept in the codebase as an *optional accelerator* for installations that do have repo-admin access:
+
+- It is dormant unless `WEBHOOK_SECRET` is set; without it, the route returns `HTTP 503 webhook_not_configured` and incoming deliveries are rejected.
+- Even when set, it does not replace polling — it complements it. Polling is the source of truth; webhooks just shorten the latency from minutes to seconds.
+- Polling and webhooks share the same idempotency key `(externalCommentId, commentKind)`, so the same comment arriving via both paths is deduplicated automatically.
+
+### Qualification Gate
+
+Before any AI extraction or embedding happens, every `RawComment` flows through the **Qualification_Gate** (`backend/src/services/qualificationGate.ts`). It is a deterministic rule funnel followed by an LLM classifier:
+
+1. Reject self-reviews (`commentAuthor === prAuthor`).
+2. Reject comments authored by bots (`user.type === 'Bot'` or `[bot]` username suffix).
+3. Reject comments shorter than the configured floor (administrative noise like `lgtm`, `+1`).
+4. For everything that survives, ask the processing AI provider to classify the comment as `actionable_review_feedback` / `social_or_logistical` / `code_question_or_clarification`. Only the first classification produces a `save` verdict; the others produce `discard`.
+
+Discarded comments are persisted as `RejectedComment` rows so admins can review and tune the gate. Saved comments are extracted, embedded, and either merged into a similar existing checklist (when cosine similarity ≥ `INGESTION_DEDUP_SIMILARITY_THRESHOLD`) or persisted as a new one.
+
+### Rejected comments — the tuning loop
+
+Every `discard` verdict from the gate writes a `RejectedComment` row carrying the original comment, the structured `verdictReason` (e.g. `bot_author`, `too_short`, `social_or_logistical`), and the AI's classification reasoning where applicable. Admins use the **Rejected Comments** page to:
+
+- Spot-check what the gate is filtering out.
+- **Promote** misclassifications back into the pipeline. A promoted comment skips the gate and runs straight through extract → embed → dedup → persist (`POST /rejected-comments/:id/promote`), exactly as if the gate had returned `save`. This is the primary tuning mechanism — promotions tell admins where the gate is too aggressive, no re-fetching required.
+- Permanently delete uninteresting rejections.
+
+### Idempotency model
+
+The pipeline keys ingestion off `(externalCommentId, commentKind)`, not URLs (GitHub comment IDs are stable across edits and URL changes; URLs are not). A partial unique index on the `Reference` table enforces this at the database level. Existing `Reference` rows that pre-date this schema (where these columns are NULL) can be backfilled from their stored URLs via `POST /ingestion/backfill-reference-keys`.
 
 ## MCP Server
 
@@ -182,6 +265,14 @@ curl -X POST http://localhost:3000/mcp \
 The response is sent as Server-Sent Events; the JSON-RPC payload is in the `data:` line.
 
 For more on the MCP TypeScript SDK and the protocol, see the [official MCP documentation](https://modelcontextprotocol.io/) and the [SDK repository](https://github.com/modelcontextprotocol/typescript-sdk).
+
+### Known follow-up: MCP retrieval for review checklists
+
+The MCP server today serves only **guidelines** (via `list_guideline_tags` and `get_guidelines_by_tags`). It does not yet expose `ReviewChecklist` rows over MCP — AI IDEs that want checklist data still go through the JWT-authenticated REST endpoints under `/api/v1/review-checklists/*`.
+
+A future "MCP retrieval for review checklists" tool would let IDEs fetch the relevant checklists for an open diff (filtered by language, file pattern, or category) and is **explicitly out of scope** for the [review-checklist-pipeline spec](../.kiro/specs/review-checklist-pipeline). The data model and embeddings produced by the ingestion pipeline (`ReviewChecklist` rows, `ReviewChecklistEmbedding` vectors, `Reference` rows) are deliberately structured so this future tool can be wired up by issuing the same cosine-distance query the existing semantic-search endpoint already uses, with no schema changes.
+
+The blocker for shipping that tool is the auth model rather than the retrieval logic: a per-IDE retrieval flow likely needs a user-scoped API key on the MCP server so the caller's own embedding `AIModelConfig` can embed the diff. Designing that auth model is a separate effort.
 
 ## Database
 

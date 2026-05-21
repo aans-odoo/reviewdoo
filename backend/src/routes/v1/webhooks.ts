@@ -1,173 +1,52 @@
-import { Router } from 'express';
-import type { Request, Response, NextFunction } from 'express';
-import crypto from 'node:crypto';
-import { PrismaClient } from '@prisma/client';
-import { processComment } from '../../services/processingPipeline.js';
-import { UnauthorizedError, ValidationError } from '../../utils/errors.js';
-import type { RawCommentInput } from '../../types/domain.js';
+/**
+ * Webhook_Handler
+ *
+ * The full webhook handler is explicitly out of scope for v1: that is dormant
+ * unless the operator has GitHub repo-admin access AND has set
+ * `WEBHOOK_SECRET`. The Polling_Fetcher covers all ongoing ingestion in the v1
+ * deployment.
+ *
+ * This stub clears the build (the previous implementation depended on the
+ * now-removed `processComment` export and the legacy `RawCommentInput` shape)
+ * without doing destructive work:
+ *
+ *   - When `WEBHOOK_SECRET` is unset → HTTP 503 `webhook_not_configured`.
+ *     Matches the response which will eventually formalize and signals to
+ *     GitHub that the endpoint is intentionally inactive.
+ *   - When `WEBHOOK_SECRET` is set but the full handler isn't wired yet
+ *     → HTTP 503 `webhook_handler_not_implemented`. The operator gets a clear,
+ *     retryable error rather than a silent ack of work that will never run.
+ *
+ * Later this will be replaced with the full adapter-backed implementation when
+ * (and only when) the operator gains repo-admin access and chooses
+ * lower-latency ingestion. The route mount in `routes/index.ts` is preserved so
+ * that switchover is a single-file change.
+ */
 
-const prisma = new PrismaClient();
+import { Router } from 'express';
+import type { Request, Response } from 'express';
+
 const router = Router();
 
-const WEBHOOK_SECRET = process.env.WEBHOOK_SECRET || '';
+const WEBHOOK_SECRET = process.env.WEBHOOK_SECRET ?? '';
 
-function verifyGitHubSignature(rawBody: Buffer, signatureHeader: string | undefined): boolean {
-  if (!WEBHOOK_SECRET) return true;
-  if (!signatureHeader) return false;
-
-  const expected = 'sha256=' + crypto
-    .createHmac('sha256', WEBHOOK_SECRET)
-    .update(rawBody)
-    .digest('hex');
-
-  try {
-    return crypto.timingSafeEqual(
-      Buffer.from(expected),
-      Buffer.from(signatureHeader),
-    );
-  } catch {
-    return false;
-  }
-}
-
-function extractGitHubComment(payload: Record<string, any>): { valid: boolean; comment?: RawCommentInput; error?: string } {
-  const comment = payload.comment;
-  if (!comment || typeof comment.body !== 'string') {
-    return { valid: false, error: 'Missing or invalid comment body' };
+router.post('/github', (_req: Request, res: Response) => {
+  if (!WEBHOOK_SECRET) {
+    res.status(503).json({
+      received: false,
+      reason: 'webhook_not_configured',
+      detail:
+        'WEBHOOK_SECRET is not set. The optional webhook handler is dormant; ongoing ingestion is handled by the Polling_Fetcher.',
+    });
+    return;
   }
 
-  const authorUsername = comment.user?.login;
-  if (typeof authorUsername !== 'string') {
-    return { valid: false, error: 'Missing comment author username' };
-  }
-
-  const prUrl = payload.pull_request?.html_url || payload.issue?.html_url;
-  if (typeof prUrl !== 'string') {
-    return { valid: false, error: 'Missing PR or issue URL' };
-  }
-
-  const commentUrl = comment.html_url;
-  if (typeof commentUrl !== 'string') {
-    return { valid: false, error: 'Missing comment URL' };
-  }
-
-  return {
-    valid: true,
-    comment: {
-      body: comment.body,
-      authorUsername,
-      prUrl,
-      commentUrl,
-      platform: 'github',
-      timestamp: new Date(),
-    },
-  };
-}
-
-async function processWebhookAsync(comment: RawCommentInput, logId: string): Promise<void> {
-  try {
-    await prisma.ingestionLog.update({
-      where: { id: logId },
-      data: { status: 'running' },
-    });
-
-    const author = await prisma.author.upsert({
-      where: {
-        username_platform: {
-          username: comment.authorUsername,
-          platform: 'github',
-        },
-      },
-      update: {
-        commentCount: { increment: 1 },
-        lastIngested: new Date(),
-      },
-      create: {
-        username: comment.authorUsername,
-        platform: 'github',
-        commentCount: 1,
-        lastIngested: new Date(),
-      },
-    });
-
-    await prisma.ingestionLog.update({
-      where: { id: logId },
-      data: { authorId: author.id },
-    });
-
-    // Use the first active admin user for AI processing
-    const adminUser = await prisma.user.findFirst({
-      where: { role: 'admin', isActive: true },
-    });
-
-    if (!adminUser) {
-      throw new Error('No active admin user found for AI processing');
-    }
-
-    await processComment(comment, adminUser.id);
-
-    await prisma.ingestionLog.update({
-      where: { id: logId },
-      data: {
-        status: 'completed',
-        commentsTotal: 1,
-        commentsFetched: 1,
-        completedAt: new Date(),
-      },
-    });
-  } catch (error) {
-    const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-    await prisma.ingestionLog.update({
-      where: { id: logId },
-      data: {
-        status: 'failed',
-        errorDetails: errorMessage,
-        completedAt: new Date(),
-      },
-    }).catch(() => {});
-  }
-}
-
-router.post('/github', async (req: Request, res: Response, next: NextFunction) => {
-  try {
-    // Signature verification
-    const rawBody = (req as any).rawBody as Buffer | undefined;
-    if (rawBody && !verifyGitHubSignature(rawBody, req.headers['x-hub-signature-256'] as string | undefined)) {
-      throw new UnauthorizedError('Invalid webhook signature');
-    }
-
-    // Payload validation
-    if (!req.body || typeof req.body !== 'object') {
-      throw new ValidationError('Payload must be a JSON object');
-    }
-
-    const result = extractGitHubComment(req.body as Record<string, any>);
-    if (!result.valid || !result.comment) {
-      throw new ValidationError(result.error || 'Invalid webhook payload');
-    }
-
-    // Create ingestion log entry with pending status
-    const log = await prisma.ingestionLog.create({
-      data: {
-        status: 'pending',
-        source: 'webhook:github',
-        platform: 'github',
-      },
-    });
-
-    // Acknowledge immediately, process asynchronously
-    res.status(200).json({
-      received: true,
-      logId: log.id,
-    });
-
-    // Process asynchronously after response is sent
-    setImmediate(() => {
-      processWebhookAsync(result.comment!, log.id).catch(() => {});
-    });
-  } catch (err) {
-    next(err);
-  }
+  res.status(503).json({
+    received: false,
+    reason: 'webhook_handler_not_implemented',
+    detail:
+      'The webhook handler is part of an optional task (Task 22) and has not been wired yet. Use the Polling_Fetcher for ongoing ingestion or implement Task 22 to enable webhooks.',
+  });
 });
 
 export default router;

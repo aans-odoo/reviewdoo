@@ -66,22 +66,6 @@ async function main() {
 
   console.log('  ✓ Created 3 users (1 admin, 2 members)');
 
-  // --- Authors ---
-  console.log('Creating authors...');
-
-  await prisma.author.upsert({
-    where: { username_platform: { username: 'octocat', platform: 'github' } },
-    update: {},
-    create: {
-      username: 'octocat',
-      platform: 'github',
-      displayName: 'The Octocat',
-      commentCount: 0,
-    },
-  });
-
-  console.log('  ✓ Created 1 author');
-
   // --- Tags (replacing guideline sets) ---
   console.log('Creating tags...');
 

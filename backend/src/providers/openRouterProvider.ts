@@ -1,4 +1,4 @@
-import { AIProvider } from './aiProvider.js';
+import { AIProvider, ClassifyCommentResult } from './aiProvider.js';
 import { ExtractedInsight, Severity, Category } from '../types/domain.js';
 import { AIProviderError } from '../utils/errors.js';
 
@@ -121,6 +121,55 @@ export class OpenRouterProvider implements AIProvider {
 
     return parseInsightResponse(text);
   }
+
+  async classifyComment(prompt: string): Promise<ClassifyCommentResult> {
+    const url = `${OPENROUTER_BASE_URL}/chat/completions`;
+
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${this.apiKey}`,
+        },
+        body: JSON.stringify({
+          model: this.modelId,
+          messages: [
+            {
+              role: 'user',
+              content: prompt,
+            },
+          ],
+          temperature: 0,
+          max_tokens: 256,
+          response_format: { type: 'json_object' },
+        }),
+      });
+    } catch (err) {
+      throw new AIProviderError(
+        `OpenRouter classify request failed: ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
+
+    if (!response.ok) {
+      const body = await response.text();
+      throw new AIProviderError(
+        `OpenRouter classify API returned ${response.status}: ${body}`
+      );
+    }
+
+    const data = await response.json();
+    const text = data?.choices?.[0]?.message?.content;
+
+    if (typeof text !== 'string') {
+      throw new AIProviderError(
+        'OpenRouter classify response missing message content'
+      );
+    }
+
+    return parseClassifyResponse(text);
+  }
 }
 
 function parseInsightResponse(raw: string): ExtractedInsight {
@@ -168,5 +217,58 @@ function parseInsightResponse(raw: string): ExtractedInsight {
     category: VALID_CATEGORIES.includes(category) ? category : 'other',
     languages,
     filePatterns,
+  };
+}
+
+function parseClassifyResponse(raw: string): ClassifyCommentResult {
+  const jsonMatch = raw.match(/\{[\s\S]*\}/);
+  if (!jsonMatch) {
+    throw new AIProviderError(
+      'Failed to extract JSON from OpenRouter classify response'
+    );
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(jsonMatch[0]);
+  } catch {
+    throw new AIProviderError(
+      'Failed to parse JSON from OpenRouter classify response'
+    );
+  }
+
+  if (typeof parsed !== 'object' || parsed === null) {
+    throw new AIProviderError('OpenRouter classify response is not a valid object');
+  }
+
+  const obj = parsed as Record<string, unknown>;
+
+  if (typeof obj.classification !== 'string' || obj.classification.length === 0) {
+    throw new AIProviderError(
+      'OpenRouter classify response missing or invalid "classification" field'
+    );
+  }
+
+  if (
+    typeof obj.confidence !== 'number' ||
+    !Number.isFinite(obj.confidence) ||
+    obj.confidence < 0 ||
+    obj.confidence > 1
+  ) {
+    throw new AIProviderError(
+      'OpenRouter classify response missing or invalid "confidence" field (must be a number in [0, 1])'
+    );
+  }
+
+  if (typeof obj.reason !== 'string') {
+    throw new AIProviderError(
+      'OpenRouter classify response missing or invalid "reason" field'
+    );
+  }
+
+  return {
+    classification: obj.classification,
+    confidence: obj.confidence,
+    reason: obj.reason,
   };
 }

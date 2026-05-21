@@ -1,7 +1,12 @@
 import { Router } from 'express';
 import type { Request, Response, NextFunction } from 'express';
 import { listLogs, getLogDetail } from '../../services/ingestionService.js';
+import {
+  listEvents,
+  type EventKind,
+} from '../../services/ingestionEventService.js';
 import { authMiddleware } from '../../middleware/auth.js';
+import { ValidationError } from '../../utils/errors.js';
 import type { IngestionStatus } from '@prisma/client';
 
 const router = Router();
@@ -30,5 +35,31 @@ router.get('/:id', async (req: Request, res: Response, next: NextFunction) => {
     next(err);
   }
 });
+
+router.get(
+  '/:id/events',
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const id = req.params.id;
+      if (typeof id !== 'string' || id.length === 0) {
+        throw new ValidationError('Ingestion log id is required');
+      }
+
+      const page = req.query.page ? Number(req.query.page) : undefined;
+      const pageSize = req.query.pageSize
+        ? Number(req.query.pageSize)
+        : undefined;
+      const kind =
+        typeof req.query.kind === 'string' && req.query.kind.length > 0
+          ? (req.query.kind as EventKind)
+          : undefined;
+
+      const result = await listEvents(id, { page, pageSize, kind });
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  },
+);
 
 export default router;

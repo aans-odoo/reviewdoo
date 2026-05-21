@@ -59,6 +59,7 @@ model Author {
   avatarUrl     String?
   commentCount  Int            @default(0)
   lastIngested  DateTime?
+  pollingPaused Boolean        @default(false)
   createdAt     DateTime       @default(now())
   updatedAt     DateTime       @updatedAt
   ingestionLogs IngestionLog[]
@@ -102,9 +103,15 @@ model Reference {
   contributorUser   String?
   reviewChecklistId String
   reviewChecklist   ReviewChecklist @relation(fields: [reviewChecklistId], references: [id], onDelete: Cascade)
+  externalCommentId String?
+  commentKind       String?
+  contentHash       String?
   createdAt         DateTime        @default(now())
+  // Partial unique index on (externalCommentId, commentKind) WHERE both NOT
+  // NULL is added via raw SQL in the migration.
 
   @@index([reviewChecklistId])
+  @@index([externalCommentId, commentKind])
 }
 
 model Tag {
@@ -141,9 +148,12 @@ model IngestionLog {
   commentsTotal   Int             @default(0)
   commentsFetched Int             @default(0)
   errorDetails    String?
+  cursor          Json?
   startedAt       DateTime        @default(now())
   completedAt     DateTime?
   updatedAt       DateTime        @updatedAt
+
+  events IngestionEvent[]
 
   @@index([status])
   @@index([authorId])
@@ -161,6 +171,9 @@ model AIModelConfig {
   user         User        @relation(fields: [userId], references: [id], onDelete: Cascade)
   createdAt    DateTime    @default(now())
   updatedAt    DateTime    @updatedAt
+
+  ingestionProcessingFor IngestionAIConfig[] @relation("IngestionProcessing")
+  ingestionEmbeddingFor  IngestionAIConfig[] @relation("IngestionEmbedding")
 
   @@index([userId])
   @@index([usageType])
@@ -185,6 +198,83 @@ model GuidelineEmbedding {
   createdAt   DateTime              @default(now())
 
   @@index([guidelineId])
+}
+
+model WebhookDelivery {
+  id         String   @id @default(uuid())
+  deliveryId String   @unique
+  platform   String
+  eventType  String?
+  receivedAt DateTime @default(now())
+
+  @@index([receivedAt])
+}
+
+model RejectedComment {
+  id                    String   @id @default(uuid())
+  externalCommentId     String
+  commentKind           String
+  body                  String
+  contentHash           String
+  commentAuthorUsername String
+  prAuthorUsername      String?
+  prUrl                 String
+  commentUrl            String
+  verdictReason         String
+  verdictConfidence     Float
+  gateVersion           String
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  @@unique([externalCommentId, commentKind])
+  @@index([verdictReason])
+  @@index([prAuthorUsername])
+  @@index([commentAuthorUsername])
+  @@index([createdAt])
+}
+
+model IngestionEvent {
+  id                String       @id @default(uuid())
+  ingestionLogId    String
+  ingestionLog      IngestionLog @relation(fields: [ingestionLogId], references: [id], onDelete: Cascade)
+  kind              String
+  externalCommentId String?
+  commentKind       String?
+  verdict           String?
+  verdictReason     String?
+  verdictConfidence Float?
+  reviewChecklistId String?
+  referenceId       String?
+  errorDetails      String?
+  meta              Json?
+  createdAt         DateTime     @default(now())
+
+  @@index([ingestionLogId, createdAt])
+  @@index([kind])
+}
+
+model IngestionGitHubConfig {
+  id                  String    @id @default(uuid())
+  credentialKind      String
+  encryptedCredential String
+  allowedScopes       String[]
+  validatedAt         DateTime?
+  validationError     String?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+}
+
+model IngestionAIConfig {
+  id                 String         @id @default(uuid())
+  processingConfigId String?
+  processingConfig   AIModelConfig? @relation("IngestionProcessing", fields: [processingConfigId], references: [id], onDelete: SetNull)
+  embeddingConfigId  String?
+  embeddingConfig    AIModelConfig? @relation("IngestionEmbedding", fields: [embeddingConfigId], references: [id], onDelete: SetNull)
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
+
+  @@index([processingConfigId])
+  @@index([embeddingConfigId])
 }
 
 enum Severity {

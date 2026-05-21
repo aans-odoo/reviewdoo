@@ -1,4 +1,4 @@
-import { AIProvider } from './aiProvider.js';
+import { AIProvider, ClassifyCommentResult } from './aiProvider.js';
 import { ExtractedInsight, Severity, Category } from '../types/domain.js';
 import { AIProviderError } from '../utils/errors.js';
 
@@ -114,6 +114,52 @@ export class GeminiProvider implements AIProvider {
 
     return parseInsightResponse(text);
   }
+
+  async classifyComment(prompt: string): Promise<ClassifyCommentResult> {
+    const url = `${GEMINI_BASE_URL}/${this.modelId}:generateContent?key=${this.apiKey}`;
+
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [
+            {
+              parts: [{ text: prompt }],
+            },
+          ],
+          generationConfig: {
+            temperature: 0,
+            maxOutputTokens: 256,
+            responseMimeType: 'application/json',
+          },
+        }),
+      });
+    } catch (err) {
+      throw new AIProviderError(
+        `Gemini classify request failed: ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
+
+    if (!response.ok) {
+      const body = await response.text();
+      throw new AIProviderError(
+        `Gemini classify API returned ${response.status}: ${body}`
+      );
+    }
+
+    const data = await response.json();
+    const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+
+    if (typeof text !== 'string') {
+      throw new AIProviderError(
+        'Gemini classify response missing text content'
+      );
+    }
+
+    return parseClassifyResponse(text);
+  }
 }
 
 function parseInsightResponse(raw: string): ExtractedInsight {
@@ -161,5 +207,58 @@ function parseInsightResponse(raw: string): ExtractedInsight {
     category: VALID_CATEGORIES.includes(category) ? category : 'other',
     languages,
     filePatterns,
+  };
+}
+
+function parseClassifyResponse(raw: string): ClassifyCommentResult {
+  const jsonMatch = raw.match(/\{[\s\S]*\}/);
+  if (!jsonMatch) {
+    throw new AIProviderError(
+      'Failed to extract JSON from Gemini classify response'
+    );
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(jsonMatch[0]);
+  } catch {
+    throw new AIProviderError(
+      'Failed to parse JSON from Gemini classify response'
+    );
+  }
+
+  if (typeof parsed !== 'object' || parsed === null) {
+    throw new AIProviderError('Gemini classify response is not a valid object');
+  }
+
+  const obj = parsed as Record<string, unknown>;
+
+  if (typeof obj.classification !== 'string' || obj.classification.length === 0) {
+    throw new AIProviderError(
+      'Gemini classify response missing or invalid "classification" field'
+    );
+  }
+
+  if (
+    typeof obj.confidence !== 'number' ||
+    !Number.isFinite(obj.confidence) ||
+    obj.confidence < 0 ||
+    obj.confidence > 1
+  ) {
+    throw new AIProviderError(
+      'Gemini classify response missing or invalid "confidence" field (must be a number in [0, 1])'
+    );
+  }
+
+  if (typeof obj.reason !== 'string') {
+    throw new AIProviderError(
+      'Gemini classify response missing or invalid "reason" field'
+    );
+  }
+
+  return {
+    classification: obj.classification,
+    confidence: obj.confidence,
+    reason: obj.reason,
   };
 }

@@ -1,6 +1,8 @@
 import { PrismaClient } from '@prisma/client';
 import { ConflictError, NotFoundError, ValidationError } from '../utils/errors.js';
 import { startHistoricalIngestion } from '../jobs/historicalIngestion.js';
+import { getAdapter } from '../platforms/registry.js';
+import { getAdapterRequestContext } from './ingestionGitHubConfigService.js';
 import type { CreateAuthorInput } from '../types/api.js';
 
 const prisma = new PrismaClient();
@@ -23,6 +25,17 @@ export async function createAuthor(input: CreateAuthorInput, userId: string) {
   validateAuthorInput(input);
 
   const username = input.username.trim();
+
+  // Validate the GitHub user exists via the platform adapter before persisting.
+  // If the Ingestion GitHub config is missing, getAdapterRequestContext throws
+  // ServiceUnavailableError('missing_ingestion_github_config'), which is
+  // allowed to bubble.
+  const adapter = getAdapter(PLATFORM);
+  const ctx = await getAdapterRequestContext();
+  const validation = await adapter.validateUser(ctx, username);
+  if (!validation.exists) {
+    throw new NotFoundError('github_user_not_found');
+  }
 
   const existing = await prisma.author.findUnique({
     where: { username_platform: { username, platform: PLATFORM } },
@@ -50,7 +63,21 @@ export async function deleteAuthor(id: string) {
     throw new NotFoundError(`Author with id "${id}" not found`);
   }
 
-  await prisma.author.delete({ where: { id } });
+  // Mark any in-flight ingestion jobs (running or paused) as failed before
+  // deleting the author so they don't dangle as orphaned references.
+  await prisma.$transaction([
+    prisma.ingestionLog.updateMany({
+      where: {
+        authorId: id,
+        status: { in: ['running', 'paused'] },
+      },
+      data: {
+        status: 'failed',
+        errorDetails: 'author_removed',
+      },
+    }),
+    prisma.author.delete({ where: { id } }),
+  ]);
 }
 
 export async function listAuthors() {
