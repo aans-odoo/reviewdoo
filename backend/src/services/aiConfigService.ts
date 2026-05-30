@@ -8,6 +8,7 @@ import type {
   CreateAIModelConfigInput,
   UpdateAIModelConfigInput,
   AIModelConfigResponse,
+  TestAIModelConfigResult,
 } from '../types/api.js';
 
 const prisma = new PrismaClient();
@@ -228,4 +229,66 @@ export async function getActiveProvider(
 
   const apiKey = decrypt(config.encryptedKey);
   return createProvider(config.providerName, apiKey, config.modelId);
+}
+
+const TEST_EMBEDDING_TEXT = 'Reviewdoo connectivity test: verify that this embedding model is reachable.';
+const TEST_PROCESSING_COMMENT =
+  'This function should validate the user input before saving it to the database to prevent SQL injection.';
+
+/**
+ * Performs a live call against the provider for the given config to verify the
+ * configured credentials and model actually work. Embedding configs run a real
+ * embedding request; processing configs run a real insight extraction request.
+ */
+export async function testConfig(
+  configId: string,
+  userId: string
+): Promise<TestAIModelConfigResult> {
+  const config = await prisma.aIModelConfig.findUnique({
+    where: { id: configId },
+  });
+
+  if (!config || config.userId !== userId) {
+    throw new NotFoundError('AI model configuration not found');
+  }
+
+  const apiKey = decrypt(config.encryptedKey);
+  const provider = createProvider(config.providerName, apiKey, config.modelId);
+
+  const startedAt = Date.now();
+
+  try {
+    if (config.usageType === 'embedding') {
+      const embedding = await provider.generateEmbedding(TEST_EMBEDDING_TEXT);
+      return {
+        ok: true,
+        usageType: 'embedding',
+        latencyMs: Date.now() - startedAt,
+        message: `Embedding generated successfully (${embedding.length} dimensions).`,
+        details: { dimensions: embedding.length },
+      };
+    }
+
+    const insight = await provider.extractInsight(TEST_PROCESSING_COMMENT);
+    return {
+      ok: true,
+      usageType: 'processing',
+      latencyMs: Date.now() - startedAt,
+      message: 'Processing model responded with a valid structured insight.',
+      details: {
+        severity: insight.severity,
+        category: insight.category,
+      },
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      usageType: config.usageType as 'embedding' | 'processing',
+      latencyMs: Date.now() - startedAt,
+      message:
+        err instanceof Error
+          ? err.message
+          : 'The model test failed for an unknown reason.',
+    };
+  }
 }

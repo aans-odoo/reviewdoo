@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import type { Request, Response, NextFunction } from 'express';
-import { listConfigs, createConfig, updateConfig, deleteConfig } from '../../services/aiConfigService.js';
+import { listConfigs, createConfig, updateConfig, deleteConfig, testConfig } from '../../services/aiConfigService.js';
 import { authMiddleware } from '../../middleware/auth.js';
 import { validateBody } from '../../middleware/validation.js';
 import type { CreateAIModelConfigInput, UpdateAIModelConfigInput } from '../../types/api.js';
@@ -80,6 +80,15 @@ router.delete('/:id', async (req: Request, res: Response, next: NextFunction) =>
   try {
     await deleteConfig(req.params.id as string, req.user!.id);
     res.json({ message: 'AI model configuration deleted successfully' });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/:id/test', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const result = await testConfig(req.params.id as string, req.user!.id);
+    res.json({ result });
   } catch (err) {
     next(err);
   }
