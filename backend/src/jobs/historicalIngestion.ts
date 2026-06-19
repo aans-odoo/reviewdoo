@@ -33,6 +33,7 @@ import { makePipeline, type Pipeline } from '../services/processingPipeline.js';
 import { makeQualificationGate } from '../services/qualificationGate.js';
 import { emit } from '../services/ingestionEventService.js';
 import { RateLimitError } from '../platforms/github/errors.js';
+import { AIRateLimitError, NotFoundError, ValidationError } from '../utils/errors.js';
 import { getConfig } from '../config/index.js';
 import type { CommentKind, RawComment } from '../platforms/types.js';
 
@@ -51,6 +52,33 @@ const COMMENT_KINDS: readonly CommentKind[] = [
 
 /** Slack on top of `RateLimitError.resetAt` to absorb upstream clock skew. */
 const RATE_LIMIT_RESUME_SLACK_MS = 5_000;
+
+/**
+ * Fallback wait between AI rate-limit (429) retries when the provider gives no
+ * `Retry-After` hint. We poll the provider at this cadence until it lifts the
+ * limit. Kept modest (30s) so a per-minute quota recovers quickly.
+ */
+const AI_RATE_LIMIT_POLL_MS = 30_000;
+
+/**
+ * Ceiling on a single AI rate-limit wait. If the provider's `Retry-After`
+ * exceeds this (e.g. a per-day quota that resets hours away), we stop blocking
+ * the worker and let the run fail; the admin can re-run once quota is back.
+ * Without a hint we keep polling at `AI_RATE_LIMIT_POLL_MS` up to this total.
+ */
+const AI_RATE_LIMIT_MAX_WAIT_MS = 15 * 60 * 1000;
+
+/**
+ * Sentinel raised internally when an admin requested a cooperative pause and
+ * the historical worker has parked itself at a page boundary. Caught by
+ * `runHistoricalIngestion` so the run exits without being marked `failed`.
+ */
+class AdminPauseSignal extends Error {
+  constructor() {
+    super('historical_fetch_paused_by_admin');
+    this.name = 'AdminPauseSignal';
+  }
+}
 
 /**
  * Resume cursor persisted on `IngestionLog.cursor`. All fields are optional; an
@@ -118,6 +146,75 @@ export async function startHistoricalIngestion(
 }
 
 /**
+ * Request a cooperative pause of a running historical fetch. Sets
+ * `pauseRequested=true`; the worker notices at its next page-boundary
+ * checkpoint, persists `status='paused'`, and exits cleanly. Idempotent — safe
+ * to call on an already-paused or already-finished log.
+ *
+ * Returns the resulting log status so the route can report what happened.
+ */
+export async function pauseHistoricalIngestion(logId: string): Promise<string> {
+  const log = await prisma.ingestionLog.findUnique({
+    where: { id: logId },
+    select: { status: true, source: true },
+  });
+  if (!log) {
+    throw new NotFoundError(`Ingestion log with id "${logId}" not found`);
+  }
+  if (log.source !== 'historical') {
+    throw new ValidationError('Only historical fetch runs can be paused');
+  }
+  // Only an in-flight run is pausable. pending/running can be parked; a
+  // terminal log (completed/failed) is left untouched.
+  if (log.status !== 'running' && log.status !== 'pending') {
+    return log.status;
+  }
+
+  await prisma.ingestionLog.update({
+    where: { id: logId },
+    data: { pauseRequested: true },
+  });
+  return 'pausing';
+}
+
+/**
+ * Resume a paused historical fetch by re-enqueuing the worker from its
+ * persisted cursor. Clears `pauseRequested` and flips the log back to
+ * `pending` so the queued run is visibly waiting. Throws if the log isn't in a
+ * resumable (`paused`) state.
+ */
+export async function resumeHistoricalIngestion(logId: string): Promise<string> {
+  const log = await prisma.ingestionLog.findUnique({
+    where: { id: logId },
+    select: { status: true, source: true, authorId: true },
+  });
+  if (!log) {
+    throw new NotFoundError(`Ingestion log with id "${logId}" not found`);
+  }
+  if (log.source !== 'historical') {
+    throw new ValidationError('Only historical fetch runs can be resumed');
+  }
+  if (!log.authorId) {
+    throw new ValidationError('Cannot resume a historical run with no author');
+  }
+  if (log.status !== 'paused') {
+    throw new ValidationError(
+      `Ingestion log is not paused (status="${log.status}")`,
+    );
+  }
+
+  await prisma.ingestionLog.update({
+    where: { id: logId },
+    data: { status: 'pending', pauseRequested: false },
+  });
+
+  const authorId = log.authorId;
+  enqueue(() => runHistoricalIngestion(logId, authorId));
+
+  return 'resuming';
+}
+
+/**
  * Worker driving the historical fetch loop for `(logId, authorId)`. Exported so
  * `jobBootstrap` (task 11.7) can re-enqueue resumable runs after a process
  * restart.
@@ -143,7 +240,7 @@ export async function runHistoricalIngestion(
 
   await prisma.ingestionLog.update({
     where: { id: logId },
-    data: { status: 'running' },
+    data: { status: 'running', pauseRequested: false },
   });
 
   // Counters:
@@ -214,12 +311,14 @@ export async function runHistoricalIngestion(
             });
 
             for (const rawComment of commentPage.comments) {
-              const counters = await processOneComment({
-                rawComment,
-                authorUsername: author.username,
-                pipeline,
-                ingestionLogId: logId,
-              });
+              const counters = await withAIRateLimit(logId, () =>
+                processOneComment({
+                  rawComment,
+                  authorUsername: author.username,
+                  pipeline,
+                  ingestionLogId: logId,
+                }),
+              );
               commentsTotal += counters.totalDelta;
               commentsFetched += counters.fetchedDelta;
             }
@@ -237,6 +336,10 @@ export async function runHistoricalIngestion(
               },
             });
 
+            // Cooperative admin-pause checkpoint. The cursor above is already
+            // persisted, so parking here is safe and resumable.
+            await throwIfAdminPaused(logId);
+
             if (!commentCursor) break;
           }
         }
@@ -248,6 +351,10 @@ export async function runHistoricalIngestion(
         commentsFetched,
         cursor: { prSearchCursor },
       });
+
+      // Cooperative admin-pause checkpoint at the PR-search page boundary too,
+      // so a pause requested between comment pages is honored promptly.
+      await throwIfAdminPaused(logId);
 
       if (!prSearchCursor) break;
     }
@@ -268,6 +375,17 @@ export async function runHistoricalIngestion(
       }),
     ]);
   } catch (err) {
+    // Admin-requested pause is a clean, resumable stop — not a failure. The
+    // cursor is already persisted; leave status='paused' (set by the pause
+    // endpoint / checkpoint) so an admin resume re-enqueues from here.
+    if (err instanceof AdminPauseSignal) {
+      await emit({ ingestionLogId: logId, kind: 'paused', meta: { reason: 'admin_request' } });
+      await prisma.ingestionLog.update({
+        where: { id: logId },
+        data: { status: 'paused' },
+      });
+      return;
+    }
     const errorDetails = formatError(err);
     await emit({
       ingestionLogId: logId,
@@ -470,6 +588,101 @@ async function callWithRateLimit<T>(
       await emit({ ingestionLogId: logId, kind: 'resumed' });
       // Loop and retry the same call.
     }
+  }
+}
+
+/**
+ * Wrap per-comment pipeline work with AI rate-limit (429) recovery.
+ *
+ * On `AIRateLimitError` we pause the log, sleep, resume, and retry the *same*
+ * unit of work — the same pause/resume shape as `callWithRateLimit`, but for AI
+ * provider quota instead of GitHub. Two differences:
+ *
+ *   1. Wait strategy. If the provider sent `Retry-After` we honor it (capped at
+ *      `AI_RATE_LIMIT_MAX_WAIT_MS`); otherwise we poll at `AI_RATE_LIMIT_POLL_MS`
+ *      and retry, since the provider gave no reset hint.
+ *   2. Total budget. We don't block the worker indefinitely. Once cumulative
+ *      wait exceeds `AI_RATE_LIMIT_MAX_WAIT_MS` (e.g. a per-day quota that's
+ *      hours away), we rethrow so the run fails cleanly and the admin can
+ *      re-run later — better than a worker parked for hours.
+ *
+ * The comment is idempotent on `(externalCommentId, commentKind)`, so retrying
+ * the same unit after a pause never double-writes.
+ */
+async function withAIRateLimit<T>(
+  logId: string,
+  fn: () => Promise<T>,
+): Promise<T> {
+  let waitedMs = 0;
+
+  while (true) {
+    try {
+      return await fn();
+    } catch (err) {
+      if (!(err instanceof AIRateLimitError)) throw err;
+
+      const hintedMs = err.retryAfterMs ?? AI_RATE_LIMIT_POLL_MS;
+      // Clamp a single wait so one absurd hint can't park the worker for hours.
+      const waitMs = Math.min(hintedMs, AI_RATE_LIMIT_MAX_WAIT_MS);
+
+      // Bail once cumulative waiting blows the ceiling (e.g. a per-day quota
+      // that's hours away) — better to fail cleanly and let the admin re-run
+      // than hold the worker hostage. We always make at least one wait+retry.
+      if (waitedMs >= AI_RATE_LIMIT_MAX_WAIT_MS) {
+        throw err;
+      }
+
+      await prisma.ingestionLog.update({
+        where: { id: logId },
+        data: { status: 'paused' },
+      });
+      await emit({
+        ingestionLogId: logId,
+        kind: 'rate_limited',
+        errorDetails: err.message,
+        meta: {
+          provider: 'ai',
+          waitMs,
+          retryAfterProvided: err.retryAfterMs !== undefined,
+        },
+      });
+      await emit({
+        ingestionLogId: logId,
+        kind: 'paused',
+        meta: { provider: 'ai', waitMs },
+      });
+
+      await sleep(waitMs);
+      waitedMs += waitMs;
+
+      // An admin may have requested a pause while we slept — honor it instead
+      // of resuming. The cursor is persisted at the page boundary, so parking
+      // here is safe (this throws AdminPauseSignal).
+      await throwIfAdminPaused(logId);
+
+      await prisma.ingestionLog.update({
+        where: { id: logId },
+        data: { status: 'running' },
+      });
+      await emit({ ingestionLogId: logId, kind: 'resumed', meta: { provider: 'ai' } });
+      // Loop and retry the same comment.
+    }
+  }
+}
+
+/**
+ * Cooperative admin-pause checkpoint. If the log's `pauseRequested` flag is set,
+ * throw `AdminPauseSignal` to unwind the worker cleanly. Callers must only
+ * invoke this at points where the resume cursor is already persisted, so the
+ * resumed run picks up exactly where it parked.
+ */
+async function throwIfAdminPaused(logId: string): Promise<void> {
+  const row = await prisma.ingestionLog.findUnique({
+    where: { id: logId },
+    select: { pauseRequested: true },
+  });
+  if (row?.pauseRequested) {
+    throw new AdminPauseSignal();
   }
 }
 

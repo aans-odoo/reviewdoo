@@ -1,19 +1,26 @@
-import { PrismaClient } from '@prisma/client';
+import { PrismaClient, type AIUsageType } from '@prisma/client';
 import { decrypt } from '../utils/encryption.js';
 import { ServiceUnavailableError, ValidationError } from '../utils/errors.js';
 import { GeminiProvider } from '../providers/geminiProvider.js';
 import { OpenRouterProvider } from '../providers/openRouterProvider.js';
+import { FailoverProvider, type FailoverMember } from '../providers/failoverProvider.js';
 import type { AIProvider } from '../providers/aiProvider.js';
 
 const prisma = new PrismaClient();
 
 type IngestionUsageType = 'processing' | 'embedding';
 
+const USAGE_TYPES: IngestionUsageType[] = ['processing', 'embedding'];
+
 const MISSING_INGESTION_AI_CONFIG = 'missing_ingestion_ai_config';
 
+/**
+ * Input for replacing a usage type's ordered pool. The array order *is* the
+ * failover priority — index 0 is tried first. An empty array clears that pool.
+ */
 export interface IngestionAIConfigInput {
-  processingConfigId: string;
-  embeddingConfigId: string;
+  processing: string[];
+  embedding: string[];
 }
 
 export interface IngestionAIConfigHealth {
@@ -21,9 +28,19 @@ export interface IngestionAIConfigHealth {
   missing: IngestionUsageType[];
 }
 
+/** A single resolved pool entry, with the health of its underlying config. */
+export interface IngestionAIPoolMember {
+  configId: string;
+  providerName: string;
+  modelId: string;
+  ownerEmail: string;
+  /** True iff the underlying config is still usable (active admin, right type). */
+  usable: boolean;
+}
+
 export interface IngestionAIConfigResponse {
-  processingConfigId: string | null;
-  embeddingConfigId: string | null;
+  processing: IngestionAIPoolMember[];
+  embedding: IngestionAIPoolMember[];
   health: IngestionAIConfigHealth;
 }
 
@@ -46,6 +63,7 @@ interface AIConfigWithUser {
   user: {
     role: string;
     isActive: boolean;
+    email: string;
   };
 }
 
@@ -81,169 +99,190 @@ function isUsableForIngestion(
   return true;
 }
 
-async function loadConfigWithUser(
-  configId: string | null | undefined
-): Promise<AIConfigWithUser | null> {
-  if (!configId) return null;
-  return prisma.aIModelConfig.findUnique({
-    where: { id: configId },
-    select: {
-      id: true,
-      providerName: true,
-      modelId: true,
-      encryptedKey: true,
-      usageType: true,
-      isActive: true,
-      user: {
-        select: {
-          role: true,
-          isActive: true,
-        },
-      },
-    },
-  });
+const CONFIG_SELECT = {
+  id: true,
+  providerName: true,
+  modelId: true,
+  encryptedKey: true,
+  usageType: true,
+  isActive: true,
+  user: { select: { role: true, isActive: true, email: true } },
+} as const;
+
+/** Instantiate a single `AIProvider` from a validated config row. */
+function providerFromConfig(config: AIConfigWithUser): AIProvider {
+  const apiKey = decrypt(config.encryptedKey);
+  return instantiateProvider(config.providerName, apiKey, config.modelId);
 }
 
-async function computeHealth(
-  processingConfigId: string | null,
-  embeddingConfigId: string | null
-): Promise<IngestionAIConfigHealth> {
+/**
+ * Load a usage type's ordered pool: the `IngestionAIPoolEntry` rows for that
+ * type joined to their `AIModelConfig` + owner, sorted by `priority` asc.
+ * Returns one element per entry, in failover order, regardless of usability —
+ * the caller decides whether to filter (resolution) or surface (UI/health).
+ */
+async function loadPool(
+  usageType: IngestionUsageType
+): Promise<Array<{ config: AIConfigWithUser; priority: number }>> {
+  const entries = await prisma.ingestionAIPoolEntry.findMany({
+    where: { usageType: usageType as AIUsageType },
+    orderBy: { priority: 'asc' },
+    select: {
+      priority: true,
+      aiModelConfig: { select: CONFIG_SELECT },
+    },
+  });
+
+  return entries.map((e) => ({ config: e.aiModelConfig, priority: e.priority }));
+}
+
+function toMember(
+  config: AIConfigWithUser,
+  usageType: IngestionUsageType
+): IngestionAIPoolMember {
+  return {
+    configId: config.id,
+    providerName: config.providerName,
+    modelId: config.modelId,
+    ownerEmail: config.user.email,
+    usable: isUsableForIngestion(config, usageType),
+  };
+}
+
+/**
+ * Health is "ok" for a usage type when its pool has at least one *usable*
+ * member. A type with an empty pool, or a pool whose every member became
+ * unusable (deactivated config / demoted owner), is reported as missing.
+ */
+async function computeHealth(): Promise<IngestionAIConfigHealth> {
   const missing: IngestionUsageType[] = [];
 
-  const processing = await loadConfigWithUser(processingConfigId);
-  if (!isUsableForIngestion(processing, 'processing')) {
-    missing.push('processing');
-  }
-
-  const embedding = await loadConfigWithUser(embeddingConfigId);
-  if (!isUsableForIngestion(embedding, 'embedding')) {
-    missing.push('embedding');
+  for (const usageType of USAGE_TYPES) {
+    const pool = await loadPool(usageType);
+    const hasUsable = pool.some((p) => isUsableForIngestion(p.config, usageType));
+    if (!hasUsable) missing.push(usageType);
   }
 
   return { ok: missing.length === 0, missing };
 }
 
 /**
- * Returns the singleton Ingestion AI configuration along with a fresh health
- * summary. If no row has been written yet, returns null IDs and a health report
- * flagging both sides as missing.
+ * Returns both ordered pools (with per-member usability) plus an overall health
+ * summary. Used by the admin "Ingestion → AI Config" page.
  */
 export async function getConfig(): Promise<IngestionAIConfigResponse> {
-  const row = await prisma.ingestionAIConfig.findFirst();
-  const processingConfigId = row?.processingConfigId ?? null;
-  const embeddingConfigId = row?.embeddingConfigId ?? null;
-  const health = await computeHealth(processingConfigId, embeddingConfigId);
-  return { processingConfigId, embeddingConfigId, health };
+  const [processingPool, embeddingPool] = await Promise.all([
+    loadPool('processing'),
+    loadPool('embedding'),
+  ]);
+
+  const processing = processingPool.map((p) => toMember(p.config, 'processing'));
+  const embedding = embeddingPool.map((p) => toMember(p.config, 'embedding'));
+  const health = await computeHealth();
+
+  return { processing, embedding, health };
 }
 
 /**
- * Atomically writes the singleton Ingestion AI configuration. Both referenced
- * `AIModelConfig` rows must exist, be active, have the matching usage type, and
- * belong to an active admin user. On any validation failure, throws
- * `ValidationError` and persists nothing.
+ * Validate every id in `configIds` is an eligible config for `usageType`
+ * (exists, active, matching type, owned by an active admin) and that there are
+ * no duplicates. Throws `ValidationError` on the first problem.
+ */
+async function validatePoolIds(
+  usageType: IngestionUsageType,
+  configIds: string[]
+): Promise<void> {
+  const seen = new Set<string>();
+  for (const id of configIds) {
+    if (seen.has(id)) {
+      throw new ValidationError(`Duplicate ${usageType} config in pool: ${id}`);
+    }
+    seen.add(id);
+
+    const config = await prisma.aIModelConfig.findUnique({
+      where: { id },
+      select: CONFIG_SELECT,
+    });
+    if (!config) {
+      throw new ValidationError(`${usageType} config ${id} not found`);
+    }
+    if (config.usageType !== usageType) {
+      throw new ValidationError(`Config ${id} is not a ${usageType} config`);
+    }
+    if (!config.isActive) {
+      throw new ValidationError(`Config ${id} is not active`);
+    }
+    if (config.user.role !== 'admin' || !config.user.isActive) {
+      throw new ValidationError(
+        `Config ${id} must belong to an active admin user`
+      );
+    }
+  }
+}
+
+/**
+ * Replace BOTH usage-type pools atomically. Array order becomes failover
+ * priority (index 0 = primary). Each id is validated before any write; on any
+ * validation failure nothing is persisted. Empty arrays are allowed (clears a
+ * pool) but will surface in `health.missing`.
  */
 export async function upsertConfig(
   input: IngestionAIConfigInput
 ): Promise<IngestionAIConfigResponse> {
-  if (!input.processingConfigId || typeof input.processingConfigId !== 'string') {
-    throw new ValidationError('processingConfigId is required');
-  }
-  if (!input.embeddingConfigId || typeof input.embeddingConfigId !== 'string') {
-    throw new ValidationError('embeddingConfigId is required');
-  }
+  const processing = Array.isArray(input.processing) ? input.processing : [];
+  const embedding = Array.isArray(input.embedding) ? input.embedding : [];
 
-  const processing = await loadConfigWithUser(input.processingConfigId);
-  if (!processing) {
-    throw new ValidationError(
-      `processingConfigId ${input.processingConfigId} not found`
-    );
-  }
-  if (processing.usageType !== 'processing') {
-    throw new ValidationError(
-      `processingConfigId ${input.processingConfigId} is not a processing config`
-    );
-  }
-  if (!processing.isActive) {
-    throw new ValidationError(
-      `processingConfigId ${input.processingConfigId} is not active`
-    );
-  }
-  if (processing.user.role !== 'admin' || !processing.user.isActive) {
-    throw new ValidationError(
-      `processingConfigId ${input.processingConfigId} must belong to an active admin user`
-    );
-  }
+  await validatePoolIds('processing', processing);
+  await validatePoolIds('embedding', embedding);
 
-  const embedding = await loadConfigWithUser(input.embeddingConfigId);
-  if (!embedding) {
-    throw new ValidationError(
-      `embeddingConfigId ${input.embeddingConfigId} not found`
-    );
-  }
-  if (embedding.usageType !== 'embedding') {
-    throw new ValidationError(
-      `embeddingConfigId ${input.embeddingConfigId} is not an embedding config`
-    );
-  }
-  if (!embedding.isActive) {
-    throw new ValidationError(
-      `embeddingConfigId ${input.embeddingConfigId} is not active`
-    );
-  }
-  if (embedding.user.role !== 'admin' || !embedding.user.isActive) {
-    throw new ValidationError(
-      `embeddingConfigId ${input.embeddingConfigId} must belong to an active admin user`
-    );
-  }
-
-  const existing = await prisma.ingestionAIConfig.findFirst();
-
-  await (existing
-    ? prisma.ingestionAIConfig.update({
-        where: { id: existing.id },
+  const rebuild = (usageType: IngestionUsageType, ids: string[]) => [
+    prisma.ingestionAIPoolEntry.deleteMany({
+      where: { usageType: usageType as AIUsageType },
+    }),
+    ...ids.map((id, index) =>
+      prisma.ingestionAIPoolEntry.create({
         data: {
-          processingConfigId: input.processingConfigId,
-          embeddingConfigId: input.embeddingConfigId,
+          usageType: usageType as AIUsageType,
+          aiModelConfigId: id,
+          priority: index,
         },
       })
-    : prisma.ingestionAIConfig.create({
-        data: {
-          processingConfigId: input.processingConfigId,
-          embeddingConfigId: input.embeddingConfigId,
-        },
-      }));
+    ),
+  ];
+
+  await prisma.$transaction([
+    ...rebuild('processing', processing),
+    ...rebuild('embedding', embedding),
+  ]);
 
   return getConfig();
 }
 
 /**
- * Loads the singleton row, validates the referenced `AIModelConfig` for
- * `usageType`, and returns an instantiated `AIProvider`. Throws
- * `ServiceUnavailableError('missing_ingestion_ai_config')` if no row exists,
- * the referenced config is missing/deactivated, the usage type no longer
- * matches, or its owning user is no longer an active admin.
+ * Build the `FailoverProvider` for `usageType` from its ordered, *usable* pool
+ * members. Unusable entries (deactivated config / demoted owner) are skipped so
+ * a stale pool entry never breaks resolution. Throws
+ * `ServiceUnavailableError('missing_ingestion_ai_config')` when no usable
+ * member remains, matching the previous single-provider contract.
  */
 async function loadIngestionProvider(
   usageType: IngestionUsageType
 ): Promise<AIProvider> {
-  const row = await prisma.ingestionAIConfig.findFirst();
-  if (!row) {
+  const pool = await loadPool(usageType);
+
+  const members: FailoverMember[] = pool
+    .filter((p) => isUsableForIngestion(p.config, usageType))
+    .map((p) => ({
+      configId: p.config.id,
+      label: `${p.config.providerName}:${p.config.modelId}`,
+      provider: providerFromConfig(p.config),
+    }));
+
+  if (members.length === 0) {
     throw new ServiceUnavailableError(MISSING_INGESTION_AI_CONFIG);
   }
 
-  const configId =
-    usageType === 'processing' ? row.processingConfigId : row.embeddingConfigId;
-  if (!configId) {
-    throw new ServiceUnavailableError(MISSING_INGESTION_AI_CONFIG);
-  }
-
-  const config = await loadConfigWithUser(configId);
-  if (!isUsableForIngestion(config, usageType)) {
-    throw new ServiceUnavailableError(MISSING_INGESTION_AI_CONFIG);
-  }
-
-  const apiKey = decrypt(config.encryptedKey);
-  return instantiateProvider(config.providerName, apiKey, config.modelId);
+  return new FailoverProvider(members);
 }
 
 export async function getProcessingProvider(): Promise<AIProvider> {
@@ -260,18 +299,13 @@ export async function getEmbeddingProvider(): Promise<AIProvider> {
  * the same `ServiceUnavailableError` the pipeline relies on.
  */
 export async function getHealth(): Promise<IngestionAIConfigHealth> {
-  const row = await prisma.ingestionAIConfig.findFirst();
-  return computeHealth(
-    row?.processingConfigId ?? null,
-    row?.embeddingConfigId ?? null
-  );
+  return computeHealth();
 }
 
 /**
  * Lists all active `AIModelConfig` rows owned by active admin users - these are
- * the only configs eligible to be referenced from the singleton
- * `IngestionAIConfig`. Used by the admin "Ingestion → AI Config" page to
- * populate processing/embedding dropdowns.
+ * the only configs eligible to join an ingestion pool. Used by the admin
+ * "Ingestion → AI Config" page to populate the add-to-pool pickers.
  */
 export async function listOptions(): Promise<IngestionAIConfigOption[]> {
   const configs = await prisma.aIModelConfig.findMany({

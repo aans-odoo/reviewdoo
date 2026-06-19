@@ -1,6 +1,6 @@
-import { AIProvider, ClassifyCommentResult } from './aiProvider.js';
+import { AIProvider, ClassifyCommentResult, parseRetryAfterMs, parseRetryDelayFromBody } from './aiProvider.js';
 import { ExtractedInsight, Severity, Category } from '../types/domain.js';
-import { AIProviderError } from '../utils/errors.js';
+import { AIProviderError, AIRateLimitError } from '../utils/errors.js';
 
 const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
 
@@ -53,6 +53,12 @@ export class GeminiProvider implements AIProvider {
 
     if (!response.ok) {
       const body = await response.text();
+      if (response.status === 429) {
+        throw new AIRateLimitError(
+          `Gemini embedding API rate limited (429): ${body}`,
+          parseRetryAfterMs(response.headers) ?? parseRetryDelayFromBody(body),
+        );
+      }
       throw new AIProviderError(
         `Gemini embedding API returned ${response.status}: ${body}`
       );
@@ -86,7 +92,11 @@ export class GeminiProvider implements AIProvider {
           ],
           generationConfig: {
             temperature: 0.2,
-            maxOutputTokens: 512,
+            // See classifyComment: Gemini 2.5 thinking models can exhaust a
+            // small output-token budget on the internal reasoning pass and
+            // return no text. Disable thinking and give the JSON insight room.
+            maxOutputTokens: 1024,
+            thinkingConfig: { thinkingBudget: 0 },
           },
         }),
       });
@@ -98,17 +108,28 @@ export class GeminiProvider implements AIProvider {
 
     if (!response.ok) {
       const body = await response.text();
+      if (response.status === 429) {
+        throw new AIRateLimitError(
+          `Gemini content generation API rate limited (429): ${body}`,
+          parseRetryAfterMs(response.headers) ?? parseRetryDelayFromBody(body),
+        );
+      }
       throw new AIProviderError(
         `Gemini content generation API returned ${response.status}: ${body}`
       );
     }
 
     const data = await response.json();
-    const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+    const candidate = data?.candidates?.[0];
+    const text = candidate?.content?.parts?.[0]?.text;
 
     if (typeof text !== 'string') {
+      const finishReason = candidate?.finishReason;
       throw new AIProviderError(
-        'Gemini content generation response missing text content'
+        finishReason
+          ? `Gemini content generation response had no text content (finishReason=${finishReason}). ` +
+            'If MAX_TOKENS, raise maxOutputTokens or disable thinking.'
+          : 'Gemini content generation response missing text content'
       );
     }
 
@@ -131,8 +152,16 @@ export class GeminiProvider implements AIProvider {
           ],
           generationConfig: {
             temperature: 0,
-            maxOutputTokens: 256,
+            // Gemini 2.5 "thinking" models spend the output-token budget on an
+            // internal reasoning pass first. With a low cap the whole budget is
+            // consumed by thinking and the API returns a MAX_TOKENS candidate
+            // with NO text part ("missing text content"). Disable thinking for
+            // this deterministic classification call and give the JSON answer
+            // enough room. `thinkingBudget: 0` is ignored by non-thinking
+            // models, so this stays safe across model ids.
+            maxOutputTokens: 1024,
             responseMimeType: 'application/json',
+            thinkingConfig: { thinkingBudget: 0 },
           },
         }),
       });
@@ -144,17 +173,28 @@ export class GeminiProvider implements AIProvider {
 
     if (!response.ok) {
       const body = await response.text();
+      if (response.status === 429) {
+        throw new AIRateLimitError(
+          `Gemini classify API rate limited (429): ${body}`,
+          parseRetryAfterMs(response.headers) ?? parseRetryDelayFromBody(body),
+        );
+      }
       throw new AIProviderError(
         `Gemini classify API returned ${response.status}: ${body}`
       );
     }
 
     const data = await response.json();
-    const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+    const candidate = data?.candidates?.[0];
+    const text = candidate?.content?.parts?.[0]?.text;
 
     if (typeof text !== 'string') {
+      const finishReason = candidate?.finishReason;
       throw new AIProviderError(
-        'Gemini classify response missing text content'
+        finishReason
+          ? `Gemini classify response had no text content (finishReason=${finishReason}). ` +
+            'If MAX_TOKENS, raise maxOutputTokens or disable thinking.'
+          : 'Gemini classify response missing text content'
       );
     }
 

@@ -19,11 +19,15 @@ router.use(requireRole('admin'));
 function validateUpsertBody(body: unknown): string | null {
   const b = body as Record<string, unknown> | null | undefined;
   if (!b) return 'Request body is required';
-  if (typeof b.processingConfigId !== 'string' || !b.processingConfigId.trim()) {
-    return 'processingConfigId is required';
-  }
-  if (typeof b.embeddingConfigId !== 'string' || !b.embeddingConfigId.trim()) {
-    return 'embeddingConfigId is required';
+
+  for (const key of ['processing', 'embedding'] as const) {
+    const value = b[key];
+    if (!Array.isArray(value)) {
+      return `${key} must be an array of config ids`;
+    }
+    if (value.some((id) => typeof id !== 'string' || !id.trim())) {
+      return `${key} must contain only non-empty config id strings`;
+    }
   }
   return null;
 }

@@ -13,12 +13,17 @@
 import type { AIProvider } from '../providers/aiProvider.js';
 import type { RawComment } from '../platforms/types.js';
 import type { QualificationVerdict, VerdictReason } from '../types/domain.js';
+import { getConfig } from '../config/index.js';
 
 /**
  * Bumped manually whenever rules or the classifier prompt change. Persisted
  * with every verdict so re-runs against the same gate version are idempotent.
+ *
+ * v2: `botAuthorRule` now also discards comments from configured known-bot
+ * usernames (e.g. Odoo's `robodoo` mergebot) that run on regular GitHub User
+ * accounts and therefore carry no `Bot` type or `[bot]` suffix.
  */
-export const GATE_VERSION = 'gate-v1';
+export const GATE_VERSION = 'gate-v2';
 
 /**
  * Imperative verbs used by the `question_only` rule. If any of these words
@@ -81,6 +86,13 @@ type Rule = (comment: RawComment) => DeterministicMatch | null;
 
 const botAuthorRule: Rule = (comment) => {
   if (comment.commentAuthorIsBot || /\[bot\]$/i.test(comment.commentAuthorUsername)) {
+    return { verdictReason: 'bot_author', verdictConfidence: 1 };
+  }
+  // Bots running on a regular GitHub *User* account (e.g. Odoo's `robodoo`
+  // mergebot) carry no `Bot` type and no `[bot]` suffix, so the checks above
+  // miss them. Match against the configured known-bot username list instead.
+  const knownBots = getConfig().ingestion.knownBotUsernames;
+  if (knownBots.includes(comment.commentAuthorUsername.toLowerCase())) {
     return { verdictReason: 'bot_author', verdictConfidence: 1 };
   }
   return null;

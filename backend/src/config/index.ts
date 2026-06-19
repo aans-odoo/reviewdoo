@@ -44,7 +44,22 @@ export interface IngestionConfig {
    * ops.
    */
   pollingEnabled: boolean;
+  /**
+   * Usernames the Qualification_Gate always treats as bots, in addition to
+   * GitHub's own `user.type === 'Bot'` flag and the `[bot]` username suffix.
+   * Covers bots that run on a regular GitHub *User* account (e.g. Odoo's
+   * `robodoo` mergebot), which carry no machine-readable bot marker. Compared
+   * case-insensitively.
+   */
+  knownBotUsernames: string[];
 }
+
+/**
+ * Default usernames treated as bots by the Qualification_Gate. `robodoo` is
+ * Odoo's mergebot - it posts on a normal User account so neither
+ * `commentAuthorIsBot` nor the `[bot]` suffix catches it.
+ */
+export const DEFAULT_KNOWN_BOT_USERNAMES = ['robodoo'];
 
 function requireEnv(name: string): string {
   const value = process.env[name];
@@ -114,6 +129,23 @@ function parseBoolEnv(name: string, defaultValue: boolean): boolean {
   throw new Error(`${name} must be a boolean (true/false), got: ${raw}`);
 }
 
+/**
+ * Parse a comma-separated env var into a deduplicated, lowercased,
+ * whitespace-trimmed string list. Falls back to `defaultValue` when unset or
+ * empty. Used for `INGESTION_KNOWN_BOT_USERNAMES`.
+ */
+function parseStringListEnv(name: string, defaultValue: string[]): string[] {
+  const raw = process.env[name];
+  if (raw === undefined || raw === '') {
+    return defaultValue;
+  }
+  const items = raw
+    .split(',')
+    .map((item) => item.trim().toLowerCase())
+    .filter(Boolean);
+  return Array.from(new Set(items));
+}
+
 function loadIngestionConfig(): IngestionConfig {
   const dedupSimilarityThreshold = parseFloatEnv('INGESTION_DEDUP_SIMILARITY_THRESHOLD', 0.92);
   if (!(dedupSimilarityThreshold > 0 && dedupSimilarityThreshold < 1)) {
@@ -130,6 +162,10 @@ function loadIngestionConfig(): IngestionConfig {
     pollingIntervalMin: parsePositiveIntEnv('INGESTION_POLLING_INTERVAL_MIN', 10),
     pollingLookbackBufferMin: parseNonNegativeIntEnv('INGESTION_POLLING_LOOKBACK_BUFFER_MIN', 60),
     pollingEnabled: parseBoolEnv('INGESTION_POLLING_ENABLED', true),
+    knownBotUsernames: parseStringListEnv(
+      'INGESTION_KNOWN_BOT_USERNAMES',
+      DEFAULT_KNOWN_BOT_USERNAMES,
+    ),
   };
 }
 

@@ -55,8 +55,10 @@ export async function bootstrapPipeline(): Promise<void> {
 
 /**
  * Re-enqueue resumption work for every `IngestionLog` left in `running` or
- * `paused` with `source='historical'`. The historical fetcher reads its
- * persisted cursor on entry, so we don't need to mutate the log's status here -
+ * `paused` with `source='historical'` — except those an admin deliberately
+ * paused (`pauseRequested=true`), which must stay parked until the admin
+ * resumes them from the UI. The historical fetcher reads its persisted cursor
+ * on entry, so we don't need to mutate the log's status here -
  * `runHistoricalIngestion` will move it to `running` itself.
  *
  * Logs without an `authorId` are skipped: the historical fetcher needs an
@@ -71,6 +73,7 @@ async function resumeHistoricalRuns(): Promise<void> {
     where: {
       status: { in: ['running', 'paused'] },
       source: 'historical',
+      pauseRequested: false,
     },
     select: { id: true, authorId: true },
   });

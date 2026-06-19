@@ -1,6 +1,6 @@
-import { AIProvider, ClassifyCommentResult } from './aiProvider.js';
+import { AIProvider, ClassifyCommentResult, parseRetryAfterMs } from './aiProvider.js';
 import { ExtractedInsight, Severity, Category } from '../types/domain.js';
-import { AIProviderError } from '../utils/errors.js';
+import { AIProviderError, AIRateLimitError } from '../utils/errors.js';
 
 const OPENROUTER_BASE_URL = 'https://openrouter.ai/api/v1';
 
@@ -57,6 +57,12 @@ export class OpenRouterProvider implements AIProvider {
 
     if (!response.ok) {
       const body = await response.text();
+      if (response.status === 429) {
+        throw new AIRateLimitError(
+          `OpenRouter embedding API rate limited (429): ${body}`,
+          parseRetryAfterMs(response.headers),
+        );
+      }
       throw new AIProviderError(
         `OpenRouter embedding API returned ${response.status}: ${body}`
       );
@@ -105,6 +111,12 @@ export class OpenRouterProvider implements AIProvider {
 
     if (!response.ok) {
       const body = await response.text();
+      if (response.status === 429) {
+        throw new AIRateLimitError(
+          `OpenRouter chat completion API rate limited (429): ${body}`,
+          parseRetryAfterMs(response.headers),
+        );
+      }
       throw new AIProviderError(
         `OpenRouter chat completion API returned ${response.status}: ${body}`
       );
@@ -154,6 +166,12 @@ export class OpenRouterProvider implements AIProvider {
 
     if (!response.ok) {
       const body = await response.text();
+      if (response.status === 429) {
+        throw new AIRateLimitError(
+          `OpenRouter classify API rate limited (429): ${body}`,
+          parseRetryAfterMs(response.headers),
+        );
+      }
       throw new AIProviderError(
         `OpenRouter classify API returned ${response.status}: ${body}`
       );

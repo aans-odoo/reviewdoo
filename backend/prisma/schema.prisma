@@ -149,6 +149,11 @@ model IngestionLog {
   commentsFetched Int             @default(0)
   errorDetails    String?
   cursor          Json?
+  /// Admin-requested cooperative pause. When true, a running historical worker
+  /// exits cleanly at the next page boundary (status -> paused) and the
+  /// startup bootstrap will NOT auto-resume it. Distinguishes a durable admin
+  /// pause from a transient rate-limit pause (which leaves this false).
+  pauseRequested  Boolean         @default(false)
   startedAt       DateTime        @default(now())
   completedAt     DateTime?
   updatedAt       DateTime        @updatedAt
@@ -172,8 +177,9 @@ model AIModelConfig {
   createdAt    DateTime    @default(now())
   updatedAt    DateTime    @updatedAt
 
-  ingestionProcessingFor IngestionAIConfig[] @relation("IngestionProcessing")
-  ingestionEmbeddingFor  IngestionAIConfig[] @relation("IngestionEmbedding")
+  ingestionProcessingFor IngestionAIConfig[]    @relation("IngestionProcessing")
+  ingestionEmbeddingFor  IngestionAIConfig[]    @relation("IngestionEmbedding")
+  ingestionPoolEntries   IngestionAIPoolEntry[] @relation("IngestionPool")
 
   @@index([userId])
   @@index([usageType])
@@ -275,6 +281,25 @@ model IngestionAIConfig {
 
   @@index([processingConfigId])
   @@index([embeddingConfigId])
+}
+
+/// One entry in the ordered ingestion AI failover pool. There is one ordered
+/// list per usage type (processing / embedding): the pipeline tries entries in
+/// ascending `priority` and fails over to the next on a provider 429. Replaces
+/// the single processing/embedding pointer on `IngestionAIConfig` (kept as a
+/// migration source). Deleting the underlying `AIModelConfig` cascades the
+/// entry out of the pool.
+model IngestionAIPoolEntry {
+  id              String        @id @default(uuid())
+  usageType       AIUsageType
+  aiModelConfigId String
+  aiModelConfig   AIModelConfig @relation("IngestionPool", fields: [aiModelConfigId], references: [id], onDelete: Cascade)
+  priority        Int
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@unique([usageType, aiModelConfigId])
+  @@index([usageType, priority])
 }
 
 enum Severity {

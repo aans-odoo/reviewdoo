@@ -90,8 +90,9 @@ export interface ListEventsParams {
 /**
  * Paginated list of IngestionEvents for a given IngestionLog.
  *
- * Events are ordered by `createdAt ASC` so the UI timeline reads naturally
- * top-to-bottom from oldest to newest. Filterable by `kind` for noise control.
+ * Events are ordered by `createdAt DESC` so the most recent activity appears
+ * first - operators watching a live run want the newest events at the top.
+ * Filterable by `kind` for noise control.
  */
 export async function listEvents(logId: string, params: ListEventsParams = {}) {
   const page = Math.max(params.page ?? DEFAULT_PAGE, 1);
@@ -109,7 +110,7 @@ export async function listEvents(logId: string, params: ListEventsParams = {}) {
   const [events, total] = await Promise.all([
     prisma.ingestionEvent.findMany({
       where,
-      orderBy: { createdAt: 'asc' },
+      orderBy: { createdAt: 'desc' },
       skip,
       take: pageSize,
     }),

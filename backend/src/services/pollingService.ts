@@ -35,7 +35,7 @@ import { makeEditHandler, type EditHandler } from './editHandler.js';
 import { emit } from './ingestionEventService.js';
 import { RateLimitError } from '../platforms/github/errors.js';
 import { getConfig } from '../config/index.js';
-import { ServiceUnavailableError } from '../utils/errors.js';
+import { ServiceUnavailableError, AIRateLimitError } from '../utils/errors.js';
 import type {
   AdapterRequestContext,
   CommentKind,
@@ -58,6 +58,21 @@ const COMMENT_KINDS: readonly CommentKind[] = [
 
 /** Slack on top of `RateLimitError.resetAt` to absorb upstream clock skew. */
 const RATE_LIMIT_RESUME_SLACK_MS = 5_000;
+
+/**
+ * Poll interval when an AI 429 carries no `Retry-After` hint. Modest so a
+ * per-minute quota recovers quickly.
+ */
+const AI_RATE_LIMIT_POLL_MS = 30_000;
+
+/**
+ * Ceiling on cumulative AI rate-limit waiting within a single polling cycle.
+ * Once exceeded (e.g. a per-day quota hours away) we rethrow so the cycle fails
+ * cleanly without advancing `lastIngested` — the next scheduled cycle re-tries
+ * the same window for free. Kept shorter than the historical fetcher's budget
+ * because polling cycles are frequent and shouldn't park a worker for long.
+ */
+const AI_RATE_LIMIT_MAX_WAIT_MS = 2 * 60 * 1000;
 
 /**
  * Outcome of a single polling cycle.
@@ -371,14 +386,16 @@ async function walkAndProcess(input: WalkInput): Promise<void> {
           });
 
           for (const rawComment of commentPage.comments) {
-            await processOneComment({
-              rawComment,
-              authorUsername: input.authorUsername,
-              pipeline: input.pipeline,
-              editHandler: input.editHandler,
-              ingestionLogId: input.logId,
-              counters: input.counters,
-            });
+            await withAIRateLimit(input.logId, () =>
+              processOneComment({
+                rawComment,
+                authorUsername: input.authorUsername,
+                pipeline: input.pipeline,
+                editHandler: input.editHandler,
+                ingestionLogId: input.logId,
+                counters: input.counters,
+              }),
+            );
           }
 
           // Update progress on every comment page so observers get a live
@@ -611,6 +628,74 @@ async function callWithRateLimit<T>(
         data: { status: 'running' },
       });
       await emit({ ingestionLogId: logId, kind: 'resumed' });
+    }
+  }
+}
+
+/**
+ * Wrap per-comment pipeline work with AI rate-limit (429) recovery, mirroring
+ * the historical fetcher's helper.
+ *
+ * The `FailoverProvider` already tries every key in the pool before raising
+ * `AIRateLimitError`, so reaching here means *all* ingestion AI configs are
+ * rate limited. We pause the log, wait (honoring a provider `Retry-After` hint
+ * when present, else polling at `AI_RATE_LIMIT_POLL_MS`), resume, and retry the
+ * *same* comment — safe because writes are idempotent on
+ * `(externalCommentId, commentKind)`.
+ *
+ * To avoid parking the worker on a per-day quota that resets hours away, once
+ * cumulative waiting exceeds `AI_RATE_LIMIT_MAX_WAIT_MS` we rethrow. The outer
+ * cycle handler then marks the run `failed` without advancing `lastIngested`,
+ * so the next scheduled cycle re-attempts the same window.
+ */
+async function withAIRateLimit<T>(
+  logId: string,
+  fn: () => Promise<T>,
+): Promise<T> {
+  let waitedMs = 0;
+
+  while (true) {
+    try {
+      return await fn();
+    } catch (err) {
+      if (!(err instanceof AIRateLimitError)) throw err;
+
+      if (waitedMs >= AI_RATE_LIMIT_MAX_WAIT_MS) {
+        throw err;
+      }
+
+      const hintedMs = err.retryAfterMs ?? AI_RATE_LIMIT_POLL_MS;
+      const waitMs = Math.min(hintedMs, AI_RATE_LIMIT_MAX_WAIT_MS);
+
+      await prisma.ingestionLog.update({
+        where: { id: logId },
+        data: { status: 'paused' },
+      });
+      await emit({
+        ingestionLogId: logId,
+        kind: 'rate_limited',
+        errorDetails: err.message,
+        meta: {
+          provider: 'ai',
+          waitMs,
+          retryAfterProvided: err.retryAfterMs !== undefined,
+        },
+      });
+      await emit({
+        ingestionLogId: logId,
+        kind: 'paused',
+        meta: { provider: 'ai', waitMs },
+      });
+
+      await sleep(waitMs);
+      waitedMs += waitMs;
+
+      await prisma.ingestionLog.update({
+        where: { id: logId },
+        data: { status: 'running' },
+      });
+      await emit({ ingestionLogId: logId, kind: 'resumed', meta: { provider: 'ai' } });
+      // Loop and retry the same comment.
     }
   }
 }

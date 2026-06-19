@@ -40,6 +40,28 @@ export class AIProviderError extends AppError {
   readonly code = 'AI_PROVIDER_ERROR';
 }
 
+/**
+ * Raised when an AI provider responds with HTTP 429 (quota / rate limit
+ * exceeded). Unlike a generic `AIProviderError`, this is a *transient,
+ * retry-after* condition: the ingestion pipeline propagates it so the
+ * historical fetcher can pause-and-resume (mirroring the GitHub
+ * `RateLimitError` flow) rather than discarding the comment.
+ *
+ * `retryAfterMs` carries the provider-supplied wait hint (parsed from the
+ * `Retry-After` header) when available; `undefined` means "unknown — caller
+ * should fall back to a bounded polling interval".
+ */
+export class AIRateLimitError extends AppError {
+  readonly statusCode = 429;
+  readonly code = 'AI_RATE_LIMIT';
+  readonly retryAfterMs: number | undefined;
+
+  constructor(message: string, retryAfterMs?: number, details?: unknown) {
+    super(message, details);
+    this.retryAfterMs = retryAfterMs;
+  }
+}
+
 export class ServiceUnavailableError extends AppError {
   readonly statusCode = 503;
   readonly code = 'SERVICE_UNAVAILABLE';

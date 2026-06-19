@@ -28,6 +28,7 @@ import type {
 import { getConfig } from '../config/index.js';
 import { GATE_VERSION, type QualificationGate } from './qualificationGate.js';
 import { emit } from './ingestionEventService.js';
+import { AIRateLimitError } from '../utils/errors.js';
 
 const prisma = new PrismaClient();
 
@@ -56,6 +57,13 @@ async function withRetry<T>(
     try {
       return await fn();
     } catch (err) {
+      // A rate-limit (429) is a retry-*after* condition, not a transient blip:
+      // the quota window is minutes-to-hours away, so burning our short backoff
+      // budget here is pointless. Propagate immediately and let the caller
+      // (historical fetcher) pause-and-resume against the provider's reset.
+      if (err instanceof AIRateLimitError) {
+        throw err;
+      }
       lastError = err;
       if (attempt < totalAttempts - 1) {
         await sleep(RETRY_INITIAL_BACKOFF_MS * 2 ** attempt);
@@ -186,8 +194,33 @@ export function makePipeline(deps: PipelineDeps): Pipeline {
       return persistDiscard(comment, verdict, input.ingestionLogId);
     }
 
-    // Stage B: qualification gate.
-    const verdict = await deps.gate(comment);
+    // Stage B: qualification gate. The gate's AI classifier can throw
+    // (e.g. the provider returns malformed JSON). We must isolate that failure
+    // to *this* comment: emit `processing_failed` and return `failed` so the
+    // batch driver (historical / polling) keeps going instead of aborting the
+    // whole run. The deterministic rule layer never throws, so any error here
+    // is from the AI fallback.
+    let verdict: QualificationVerdict;
+    try {
+      verdict = await withRetry(() => deps.gate(comment));
+    } catch (err) {
+      // Rate limits bubble up to the fetcher's pause/resume handler — do NOT
+      // swallow them into a per-comment `failed`, or the comment would be
+      // skipped for the whole run instead of retried after the quota resets.
+      if (err instanceof AIRateLimitError) {
+        throw err;
+      }
+      const errorDetails = err instanceof Error ? err.message : String(err);
+      await emit({
+        ingestionLogId: input.ingestionLogId,
+        kind: 'processing_failed',
+        externalCommentId: comment.externalCommentId,
+        commentKind: comment.commentKind,
+        errorDetails,
+        meta: { stage: 'qualification_gate' },
+      });
+      return { action: 'failed', error: errorDetails };
+    }
 
     if (verdict.verdict === 'discard') {
       return persistDiscard(comment, verdict, input.ingestionLogId);
@@ -271,6 +304,11 @@ export function makePipeline(deps: PipelineDeps): Pipeline {
       // Stage F: persist new checklist.
       return persistCreate(comment, insight, vector, ingestionLogId);
     } catch (err) {
+      // Rate limits propagate to the fetcher's pause/resume handler so the
+      // comment is retried after the quota window, not discarded as failed.
+      if (err instanceof AIRateLimitError) {
+        throw err;
+      }
       const errorDetails = err instanceof Error ? err.message : String(err);
       if (ingestionLogId) {
         await emit({
