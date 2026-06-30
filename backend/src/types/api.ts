@@ -103,7 +103,6 @@ export interface RankedChecklistItem {
   category: string;
   languages: string[];
   filePatterns: string[];
-  source: string;
   referenceCount: number;
   similarityScore: number;
 }
@@ -149,10 +148,6 @@ export interface TestAIModelConfigResult {
   latencyMs: number;
   message: string;
   details?: Record<string, unknown>;
-}
-
-export interface CreateAuthorInput {
-  username: string;
 }
 
 export interface PromptRequest {

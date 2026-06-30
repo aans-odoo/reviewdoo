@@ -33,7 +33,6 @@ interface ListParams {
   category?: string;
   severity?: string;
   fileType?: string;
-  source?: string;
   search?: string;
 }
 
@@ -53,7 +52,6 @@ export async function create(input: CreateReviewChecklistInput, userId: string) 
       category: mapCategoryToPrisma(input.category) as any,
       languages: input.languages,
       filePatterns: input.filePatterns,
-      source: 'manual',
       createdById: userId,
       references: input.references?.length
         ? {
@@ -174,10 +172,6 @@ export async function list(params: ListParams) {
     where.filePatterns = { has: params.fileType };
   }
 
-  if (params.source) {
-    where.source = params.source as any;
-  }
-
   if (params.search) {
     where.description = { contains: params.search, mode: 'insensitive' };
   }
@@ -203,7 +197,6 @@ export async function list(params: ListParams) {
       category: item.category,
       languages: item.languages,
       filePatterns: item.filePatterns,
-      source: item.source,
       referenceCount: item._count.references,
       createdAt: item.createdAt,
       updatedAt: item.updatedAt,
@@ -272,11 +265,10 @@ export async function semanticSearch(
       category: string;
       languages: string[];
       filePatterns: string[];
-      source: string;
       similarity: number;
     }>
   >(
-    `SELECT rc.id, rc.description, rc.severity, rc.category, rc.languages, rc."filePatterns", rc.source,
+    `SELECT rc.id, rc.description, rc.severity, rc.category, rc.languages, rc."filePatterns",
             1 - (e.vector <=> $1::vector) as similarity
      FROM "ReviewChecklistEmbedding" e
      JOIN "ReviewChecklist" rc ON rc.id = e."reviewChecklistId"
@@ -293,7 +285,6 @@ export async function semanticSearch(
     category: r.category,
     languages: r.languages,
     filePatterns: r.filePatterns,
-    source: r.source,
     similarityScore: Number(r.similarity),
   }));
 }

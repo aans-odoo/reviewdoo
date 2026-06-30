@@ -6,7 +6,6 @@ import { getCorsOptions } from './config/cors.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import routes from './routes/index.js';
 import mcpRoutes from './routes/mcp.js';
-import { bootstrapPipeline } from './jobs/jobBootstrap.js';
 
 const app = express();
 
@@ -37,13 +36,6 @@ if (process.env.NODE_ENV !== 'test' && !process.env.VERCEL) {
   app.listen(config.port, () => {
     console.log(`Server running on port ${config.port}`);
     console.log('MCP endpoint mounted at /mcp (open, no auth required)');
-
-    // Resume any in-flight ingestion work and start the polling scheduler.
-    // Failures in bootstrap shouldn't take down the HTTP server - surface them
-    // in the logs and let `/health`-style endpoints continue serving.
-    bootstrapPipeline().catch((err) => {
-      console.error('[server] bootstrapPipeline failed:', err);
-    });
   });
 }
 

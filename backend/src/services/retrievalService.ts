@@ -140,7 +140,7 @@ async function queryReviewChecklists(
   if (language) {
     query = `
       SELECT rc.id, rc.description, rc.severity, rc.category, rc.languages,
-             rc."filePatterns", rc.source,
+             rc."filePatterns",
              (SELECT COUNT(*)::int FROM "Reference" r WHERE r."reviewChecklistId" = rc.id) as "referenceCount",
              1 - (e.vector <=> $1::vector) as similarity
       FROM "ReviewChecklistEmbedding" e
@@ -152,7 +152,7 @@ async function queryReviewChecklists(
   } else {
     query = `
       SELECT rc.id, rc.description, rc.severity, rc.category, rc.languages,
-             rc."filePatterns", rc.source,
+             rc."filePatterns",
              (SELECT COUNT(*)::int FROM "Reference" r WHERE r."reviewChecklistId" = rc.id) as "referenceCount",
              1 - (e.vector <=> $1::vector) as similarity
       FROM "ReviewChecklistEmbedding" e
@@ -170,7 +170,6 @@ async function queryReviewChecklists(
       category: string;
       languages: string[];
       filePatterns: string[];
-      source: string;
       referenceCount: number;
       similarity: number;
     }>
@@ -183,7 +182,6 @@ async function queryReviewChecklists(
     category: r.category,
     languages: r.languages,
     filePatterns: r.filePatterns,
-    source: r.source,
     referenceCount: Number(r.referenceCount),
     similarityScore: Number(r.similarity),
   }));

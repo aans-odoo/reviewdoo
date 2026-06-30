@@ -51,23 +51,6 @@ model SmtpConfig {
   updatedAt         DateTime @updatedAt
 }
 
-model Author {
-  id            String         @id @default(uuid())
-  username      String
-  platform      String
-  displayName   String?
-  avatarUrl     String?
-  commentCount  Int            @default(0)
-  lastIngested  DateTime?
-  pollingPaused Boolean        @default(false)
-  createdAt     DateTime       @default(now())
-  updatedAt     DateTime       @updatedAt
-  ingestionLogs IngestionLog[]
-
-  @@unique([username, platform])
-  @@index([platform])
-}
-
 model ReviewChecklist {
   id            String                    @id @default(uuid())
   description   String
@@ -75,7 +58,6 @@ model ReviewChecklist {
   category      Category
   languages     String[]
   filePatterns  String[]
-  source        ReviewChecklistSource     @default(ingested)
   upvoteCount   Int                       @default(0)
   downvoteCount Int                       @default(0)
   repositoryId  String?
@@ -92,7 +74,6 @@ model ReviewChecklist {
   @@index([severity])
   @@index([category])
   @@index([languages])
-  @@index([source])
   @@index([createdById])
 }
 
@@ -103,15 +84,9 @@ model Reference {
   contributorUser   String?
   reviewChecklistId String
   reviewChecklist   ReviewChecklist @relation(fields: [reviewChecklistId], references: [id], onDelete: Cascade)
-  externalCommentId String?
-  commentKind       String?
-  contentHash       String?
   createdAt         DateTime        @default(now())
-  // Partial unique index on (externalCommentId, commentKind) WHERE both NOT
-  // NULL is added via raw SQL in the migration.
 
   @@index([reviewChecklistId])
-  @@index([externalCommentId, commentKind])
 }
 
 model Tag {
@@ -138,33 +113,6 @@ model Guideline {
   @@index([createdById])
 }
 
-model IngestionLog {
-  id              String          @id @default(uuid())
-  status          IngestionStatus
-  source          String
-  authorId        String?
-  author          Author?         @relation(fields: [authorId], references: [id], onDelete: SetNull)
-  platform        String?
-  commentsTotal   Int             @default(0)
-  commentsFetched Int             @default(0)
-  errorDetails    String?
-  cursor          Json?
-  /// Admin-requested cooperative pause. When true, a running historical worker
-  /// exits cleanly at the next page boundary (status -> paused) and the
-  /// startup bootstrap will NOT auto-resume it. Distinguishes a durable admin
-  /// pause from a transient rate-limit pause (which leaves this false).
-  pauseRequested  Boolean         @default(false)
-  startedAt       DateTime        @default(now())
-  completedAt     DateTime?
-  updatedAt       DateTime        @updatedAt
-
-  events IngestionEvent[]
-
-  @@index([status])
-  @@index([authorId])
-  @@index([startedAt])
-}
-
 model AIModelConfig {
   id           String      @id @default(uuid())
   providerName String
@@ -176,10 +124,6 @@ model AIModelConfig {
   user         User        @relation(fields: [userId], references: [id], onDelete: Cascade)
   createdAt    DateTime    @default(now())
   updatedAt    DateTime    @updatedAt
-
-  ingestionProcessingFor IngestionAIConfig[]    @relation("IngestionProcessing")
-  ingestionEmbeddingFor  IngestionAIConfig[]    @relation("IngestionEmbedding")
-  ingestionPoolEntries   IngestionAIPoolEntry[] @relation("IngestionPool")
 
   @@index([userId])
   @@index([usageType])
@@ -206,102 +150,6 @@ model GuidelineEmbedding {
   @@index([guidelineId])
 }
 
-model WebhookDelivery {
-  id         String   @id @default(uuid())
-  deliveryId String   @unique
-  platform   String
-  eventType  String?
-  receivedAt DateTime @default(now())
-
-  @@index([receivedAt])
-}
-
-model RejectedComment {
-  id                    String   @id @default(uuid())
-  externalCommentId     String
-  commentKind           String
-  body                  String
-  contentHash           String
-  commentAuthorUsername String
-  prAuthorUsername      String?
-  prUrl                 String
-  commentUrl            String
-  verdictReason         String
-  verdictConfidence     Float
-  gateVersion           String
-  createdAt             DateTime @default(now())
-  updatedAt             DateTime @updatedAt
-
-  @@unique([externalCommentId, commentKind])
-  @@index([verdictReason])
-  @@index([prAuthorUsername])
-  @@index([commentAuthorUsername])
-  @@index([createdAt])
-}
-
-model IngestionEvent {
-  id                String       @id @default(uuid())
-  ingestionLogId    String
-  ingestionLog      IngestionLog @relation(fields: [ingestionLogId], references: [id], onDelete: Cascade)
-  kind              String
-  externalCommentId String?
-  commentKind       String?
-  verdict           String?
-  verdictReason     String?
-  verdictConfidence Float?
-  reviewChecklistId String?
-  referenceId       String?
-  errorDetails      String?
-  meta              Json?
-  createdAt         DateTime     @default(now())
-
-  @@index([ingestionLogId, createdAt])
-  @@index([kind])
-}
-
-model IngestionGitHubConfig {
-  id                  String    @id @default(uuid())
-  credentialKind      String
-  encryptedCredential String
-  allowedScopes       String[]
-  validatedAt         DateTime?
-  validationError     String?
-  createdAt           DateTime  @default(now())
-  updatedAt           DateTime  @updatedAt
-}
-
-model IngestionAIConfig {
-  id                 String         @id @default(uuid())
-  processingConfigId String?
-  processingConfig   AIModelConfig? @relation("IngestionProcessing", fields: [processingConfigId], references: [id], onDelete: SetNull)
-  embeddingConfigId  String?
-  embeddingConfig    AIModelConfig? @relation("IngestionEmbedding", fields: [embeddingConfigId], references: [id], onDelete: SetNull)
-  createdAt          DateTime       @default(now())
-  updatedAt          DateTime       @updatedAt
-
-  @@index([processingConfigId])
-  @@index([embeddingConfigId])
-}
-
-/// One entry in the ordered ingestion AI failover pool. There is one ordered
-/// list per usage type (processing / embedding): the pipeline tries entries in
-/// ascending `priority` and fails over to the next on a provider 429. Replaces
-/// the single processing/embedding pointer on `IngestionAIConfig` (kept as a
-/// migration source). Deleting the underlying `AIModelConfig` cascades the
-/// entry out of the pool.
-model IngestionAIPoolEntry {
-  id              String        @id @default(uuid())
-  usageType       AIUsageType
-  aiModelConfigId String
-  aiModelConfig   AIModelConfig @relation("IngestionPool", fields: [aiModelConfigId], references: [id], onDelete: Cascade)
-  priority        Int
-  createdAt       DateTime      @default(now())
-  updatedAt       DateTime      @updatedAt
-
-  @@unique([usageType, aiModelConfigId])
-  @@index([usageType, priority])
-}
-
 enum Severity {
   critical
   major
@@ -318,19 +166,6 @@ enum Category {
   error_handling
   accessibility
   other
-}
-
-enum ReviewChecklistSource {
-  ingested
-  manual
-}
-
-enum IngestionStatus {
-  pending
-  running
-  completed
-  failed
-  paused
 }
 
 enum AIUsageType {

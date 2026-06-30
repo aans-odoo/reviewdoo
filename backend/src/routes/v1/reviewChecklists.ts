@@ -82,10 +82,9 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
     const category = req.query.category as string | undefined;
     const severity = req.query.severity as string | undefined;
     const fileType = req.query.fileType as string | undefined;
-    const source = req.query.source as string | undefined;
     const search = req.query.search as string | undefined;
 
-    const result = await list({ page, pageSize, language, category, severity, fileType, source, search });
+    const result = await list({ page, pageSize, language, category, severity, fileType, search });
     res.json(result);
   } catch (err) {
     next(err);
