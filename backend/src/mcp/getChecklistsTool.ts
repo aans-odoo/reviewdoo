@@ -1,0 +1,84 @@
+import { z } from 'zod';
+import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import type { MatchedChecklist } from './checklistMatcher.js';
+import { formatChecklistsAsMarkdown } from './formatChecklists.js';
+
+/**
+ * Input schema for the `get_review_checklists` MCP tool.
+ *
+ * `files` is the list of paths touched by the diff under review — the tool
+ * uses these to return only the checklists that apply. `languages` is an
+ * optional hint for cases where the language can't be inferred from the file
+ * extension alone. The size limits keep request payloads sane; the SDK
+ * surfaces validation failures before the handler runs.
+ */
+export const GetChecklistsInputSchema = z.object({
+  files: z
+    .array(
+      z
+        .string()
+        .trim()
+        .min(1, 'file path cannot be empty')
+        .max(1024, 'file path too long')
+    )
+    .min(1, 'at least one changed file is required')
+    .max(2000, 'too many files'),
+  languages: z
+    .array(z.string().trim().min(1).max(100))
+    .max(50)
+    .optional(),
+});
+
+/**
+ * Dependencies injected into the `get_review_checklists` handler. Keeping the
+ * data fetch behind an interface lets the handler be unit-tested without a
+ * live database.
+ */
+export interface GetChecklistsDeps {
+  /** Returns the checklists relevant to the given changed files. */
+  findChecklistsForFiles: (
+    files: string[],
+    languages?: string[]
+  ) => Promise<MatchedChecklist[]>;
+  /** Optional logger used to record unexpected errors server-side. */
+  logger?: { error: (msg: string, err?: unknown) => void };
+}
+
+/**
+ * Builds the handler for the `get_review_checklists` MCP tool.
+ *
+ * On success the handler returns a single text-content block containing a
+ * deterministic markdown rendering of the checklists that apply to the changed
+ * files (grouped by severity). Any thrown error is logged via
+ * `deps.logger?.error` and converted into an `isError: true` tool result with a
+ * generic message — detailed error info stays server-side and is not leaked to
+ * the MCP client.
+ */
+export function makeGetChecklistsHandler(deps: GetChecklistsDeps) {
+  return async (
+    args: z.infer<typeof GetChecklistsInputSchema>
+  ): Promise<CallToolResult> => {
+    try {
+      const matched = await deps.findChecklistsForFiles(
+        args.files,
+        args.languages
+      );
+      return {
+        content: [
+          {
+            type: 'text',
+            text: formatChecklistsAsMarkdown(matched, args.files),
+          },
+        ],
+      };
+    } catch (err) {
+      deps.logger?.error('get_review_checklists failed', err);
+      return {
+        content: [
+          { type: 'text', text: 'Internal error fetching review checklists.' },
+        ],
+        isError: true,
+      };
+    }
+  };
+}

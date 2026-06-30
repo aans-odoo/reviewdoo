@@ -1,0 +1,102 @@
+import type { MatchedChecklist } from './checklistMatcher.js';
+
+/**
+ * Pure markdown rendering for the `get_review_checklists` MCP response.
+ *
+ * Side-effect free (no Prisma, no MCP SDK): same input always produces the
+ * same output, so it can be unit-tested in isolation.
+ */
+
+/** Severity rendering order; anything else groups under `OTHER` and sorts last. */
+const SEVERITY_ORDER = ['critical', 'major', 'minor', 'suggestion'] as const;
+const KNOWN_SEVERITY_SET: ReadonlySet<string> = new Set(SEVERITY_ORDER);
+
+/** Renders the stored category enum (`error_handling`) in readable form. */
+function formatCategory(category: string): string {
+  return category.replace(/_/g, '-');
+}
+
+/**
+ * Renders the matched-checklist response as deterministic markdown. Checklists
+ * are grouped by severity in priority order (CRITICAL → MAJOR → MINOR →
+ * SUGGESTION → OTHER). Each entry shows its category, any reference links, and
+ * is flagged when it is a general (file-agnostic) checklist.
+ *
+ * `files` is echoed back in the header so the caller can confirm which changed
+ * files the selection was derived from.
+ */
+export function formatChecklistsAsMarkdown(
+  checklists: MatchedChecklist[],
+  files: string[]
+): string {
+  const fileCount = files.length;
+  const fileSummary =
+    fileCount > 0
+      ? `${fileCount} changed file${fileCount === 1 ? '' : 's'}`
+      : 'the provided files';
+
+  if (checklists.length === 0) {
+    return [
+      '## Review checklists',
+      '',
+      `_No review checklists apply to ${fileSummary}. Nothing extra to verify before submitting._`,
+    ].join('\n');
+  }
+
+  // Group by severity, preserving the (already severity-sorted) input order
+  // within each bucket.
+  const groups = new Map<string, MatchedChecklist[]>();
+  for (const c of checklists) {
+    const key = KNOWN_SEVERITY_SET.has(c.severity) ? c.severity : 'other';
+    const bucket = groups.get(key);
+    if (bucket) {
+      bucket.push(c);
+    } else {
+      groups.set(key, [c]);
+    }
+  }
+
+  const lines: string[] = [
+    `## Review checklists (${checklists.length} apply to ${fileSummary})`,
+    '',
+    'Verify each item against your changes before opening the PR.',
+    '',
+  ];
+
+  for (const sev of SEVERITY_ORDER) {
+    const bucket = groups.get(sev);
+    if (!bucket || bucket.length === 0) continue;
+    appendSeverityGroup(lines, sev.toUpperCase(), bucket);
+  }
+
+  const otherBucket = groups.get('other');
+  if (otherBucket && otherBucket.length > 0) {
+    appendSeverityGroup(lines, 'OTHER', otherBucket);
+  }
+
+  // Drop the trailing blank line emitted after the last group.
+  if (lines[lines.length - 1] === '') {
+    lines.pop();
+  }
+
+  return lines.join('\n');
+}
+
+function appendSeverityGroup(
+  lines: string[],
+  heading: string,
+  bucket: MatchedChecklist[]
+): void {
+  lines.push(`### ${heading}`);
+  lines.push('');
+  for (const c of bucket) {
+    const tags = [`${formatCategory(c.category)}`];
+    if (c.isGeneral) tags.push('general');
+    lines.push(`- [ ] [${tags.join(', ')}] ${c.description}`);
+    for (const ref of c.references) {
+      const label = ref.description?.trim() ? ref.description.trim() : ref.url;
+      lines.push(`  - Reference: [${label}](${ref.url})`);
+    }
+  }
+  lines.push('');
+}

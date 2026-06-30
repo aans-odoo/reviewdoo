@@ -10,23 +10,26 @@ import {
   makeGetByTagsHandler,
 } from './getByTagsTool.js';
 import {
+  GetChecklistsInputSchema,
+  makeGetChecklistsHandler,
+} from './getChecklistsTool.js';
+import { InitInputSchema, makeInitHandler } from './initTool.js';
+import {
   findGuidelinesByTagNames,
   listTagsWithCounts,
 } from '../services/tagGuidelineService.js';
+import { findChecklistsForFiles } from '../services/checklistMatchService.js';
 
 /**
  * Identity string returned to MCP clients during the MCP `initialize`
- * handshake. Describes what Reviewdoo is and what the IDE can pull from it
- * — kept terse because per-prompt workflow guidance lives in the generated
- * prompt body, where it's guaranteed to reach the LLM regardless of how a
- * given client surfaces (or hides) server-level instructions.
- *
- * Note: Reviewdoo's data model also includes review checklists captured
- * from past PR feedback. Tools to retrieve them will be added in a future
- * iteration; today only guideline tools are registered.
+ * handshake. Describes what Reviewdoo is and points clients at the `init`
+ * tool, which hands the IDE the full self-check workflow. Kept terse because
+ * the detailed, step-by-step guidance lives in the `init` tool response,
+ * where it's guaranteed to reach the LLM regardless of how a given client
+ * surfaces (or hides) server-level instructions.
  */
 const SERVER_INSTRUCTIONS =
-  'Reviewdoo is a team knowledge base for AI-assisted code review. It captures team coding guidelines and review checklists distilled from past PR feedback, and exposes them via MCP so AI IDEs can review code against the team\'s actual standards and catch mistakes that were already flagged on others PRs.';
+  'Reviewdoo is a team knowledge base for code review. It captures team coding guidelines and review checklists distilled from past PR feedback, and exposes them via MCP so a developer can self-check their changes against the team\'s actual standards before opening a pull request. Call the `init` tool to start a guided pre-submit self-check.';
 
 /**
  * Reads the backend's `package.json` version at runtime.
@@ -74,6 +77,18 @@ export function buildMcpServer(): McpServer {
   );
 
   server.registerTool(
+    'init',
+    {
+      title: 'Start Reviewdoo Self-Check',
+      description:
+        'Entry point for a pre-submit self-check (run this first, e.g. `@reviewdoo init`). Takes no arguments. Returns step-by-step instructions that walk you through asking the developer which changes to review, collecting the diff, then pulling the relevant team guidelines and review checklists so they can fix issues before opening a PR.',
+      inputSchema: InitInputSchema.shape,
+      annotations: { readOnlyHint: true, idempotentHint: true },
+    },
+    makeInitHandler()
+  );
+
+  server.registerTool(
     'list_guideline_tags',
     {
       title: 'List Guideline Tags',
@@ -99,6 +114,21 @@ export function buildMcpServer(): McpServer {
     },
     makeGetByTagsHandler({
       findGuidelinesByTagNames,
+      logger: console,
+    })
+  );
+
+  server.registerTool(
+    'get_review_checklists',
+    {
+      title: 'Get Review Checklists',
+      description:
+        'Returns the review checklist items relevant to a set of changed files (matched by file pattern and language), so only the checks that apply to the diff are surfaced. Pass the changed file paths as `{ "files": ["src/app.ts", ...] }`; optionally add `languages` when the language is not obvious from the extension. Call this after fetching guidelines, using the changed-file list from the diff.',
+      inputSchema: GetChecklistsInputSchema.shape,
+      annotations: { readOnlyHint: true, idempotentHint: true },
+    },
+    makeGetChecklistsHandler({
+      findChecklistsForFiles,
       logger: console,
     })
   );

@@ -8,9 +8,12 @@ import request from 'supertest';
  * tool handler), but the data layer is replaced with an in-memory mock so
  * the tests run without a populated database. We confirm that:
  *
- *  - Both Reviewdoo MCP tools are registered (and ONLY those two — no
- *    `get_guidelines`, no review-checklist tools).
+ *  - All four Reviewdoo MCP tools are registered: `init`,
+ *    `list_guideline_tags`, `get_guidelines_by_tags`, and
+ *    `get_review_checklists`.
  *  - `tools/call` for each tool returns a markdown payload.
+ *  - `tools/call` for `init` returns the workflow instructions.
+ *  - `get_review_checklists` returns only the checklists matching the files.
  *  - The SDK rejects `get_guidelines_by_tags` with an empty `tags` array via
  *    the Zod `min(1)` constraint.
  *  - Non-POST methods on `/mcp` return the documented 405 body.
@@ -51,6 +54,27 @@ vi.mock('../services/tagGuidelineService.js', () => ({
       : [],
     unrecognizedTags: [],
   })),
+}));
+
+// Replace the checklist match service so `get_review_checklists` returns
+// predictable data keyed off the requested file extensions.
+vi.mock('../services/checklistMatchService.js', () => ({
+  findChecklistsForFiles: vi.fn(async (files: string[]) =>
+    files.some((f) => f.endsWith('.ts'))
+      ? [
+          {
+            id: 'c1',
+            description: 'Wrap external calls in try/catch',
+            severity: 'major',
+            category: 'error_handling',
+            languages: ['typescript'],
+            filePatterns: ['*.ts'],
+            references: [],
+            isGeneral: false,
+          },
+        ]
+      : []
+  ),
 }));
 
 // IMPORTANT: import after the mocks are declared. Vitest hoists `vi.mock`,
@@ -109,7 +133,7 @@ describe('MCP /mcp route integration', () => {
     expect(app).toBeDefined();
   });
 
-  it('tools/list returns exactly the two Reviewdoo tools', async () => {
+  it('tools/list returns all four Reviewdoo tools', async () => {
     const res = await postMcp({
       jsonrpc: '2.0',
       id: 1,
@@ -122,10 +146,15 @@ describe('MCP /mcp route integration', () => {
 
     const result = envelope.result as { tools: Array<{ name: string }> };
     expect(Array.isArray(result.tools)).toBe(true);
-    expect(result.tools.length).toBe(2);
+    expect(result.tools.length).toBe(4);
 
     const names = result.tools.map((t) => t.name).sort();
-    expect(names).toEqual(['get_guidelines_by_tags', 'list_guideline_tags']);
+    expect(names).toEqual([
+      'get_guidelines_by_tags',
+      'get_review_checklists',
+      'init',
+      'list_guideline_tags',
+    ]);
   });
 
   it('tools/call list_guideline_tags returns a markdown response', async () => {
@@ -210,22 +239,72 @@ describe('MCP /mcp route integration', () => {
     });
   });
 
-  it('does not expose get_guidelines or any review-checklist tool', async () => {
+  it('tools/call init returns the self-check workflow instructions', async () => {
     const res = await postMcp({
       jsonrpc: '2.0',
       id: 5,
-      method: 'tools/list',
+      method: 'tools/call',
+      params: { name: 'init', arguments: {} },
     });
 
     expect(res.status).toBe(200);
     const envelope = parseSseJsonRpc(res.text);
-    const result = envelope.result as { tools: Array<{ name: string }> };
+    expect(envelope.error).toBeUndefined();
 
-    const names = result.tools.map((t) => t.name);
-    expect(names).not.toContain('get_guidelines');
-    expect(names).not.toContain('list_review_checklists');
-    expect(names.some((n) => n.toLowerCase().includes('checklist'))).toBe(
-      false
-    );
+    const result = envelope.result as {
+      content: Array<{ type: string; text: string }>;
+      isError?: boolean;
+    };
+    expect(result.isError).not.toBe(true);
+    const text = result.content[0]?.text ?? '';
+    expect(text).toContain('pre-submit self-check');
+    expect(text).toContain('interactive selection');
+    expect(text).toContain('get_review_checklists');
+  });
+
+  it('tools/call get_review_checklists returns matching checklists', async () => {
+    const res = await postMcp({
+      jsonrpc: '2.0',
+      id: 6,
+      method: 'tools/call',
+      params: {
+        name: 'get_review_checklists',
+        arguments: { files: ['src/app.ts'] },
+      },
+    });
+
+    expect(res.status).toBe(200);
+    const envelope = parseSseJsonRpc(res.text);
+    expect(envelope.error).toBeUndefined();
+
+    const result = envelope.result as {
+      content: Array<{ type: string; text: string }>;
+      isError?: boolean;
+    };
+    expect(result.isError).not.toBe(true);
+    const text = result.content[0]?.text ?? '';
+    expect(text).toContain('## Review checklists');
+    expect(text).toContain('Wrap external calls in try/catch');
+  });
+
+  it('tools/call get_review_checklists rejects an empty files array', async () => {
+    const res = await postMcp({
+      jsonrpc: '2.0',
+      id: 7,
+      method: 'tools/call',
+      params: {
+        name: 'get_review_checklists',
+        arguments: { files: [] },
+      },
+    });
+
+    expect(res.status).toBe(200);
+    const envelope = parseSseJsonRpc(res.text);
+
+    const looksLikeError =
+      Boolean(envelope.error) ||
+      (envelope.result !== undefined &&
+        (envelope.result as { isError?: boolean }).isError === true);
+    expect(looksLikeError).toBe(true);
   });
 });
