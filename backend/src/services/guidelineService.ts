@@ -19,6 +19,7 @@ interface UpdateGuidelineInput {
 interface SemanticSearchParams {
   limit?: number;
   tagId?: string;
+  excludeId?: string;
 }
 
 const guidelineInclude = {
@@ -61,8 +62,16 @@ async function validateTagIdsExist(tagIds: string[]): Promise<void> {
   }
 }
 
-export async function listGuidelines(tagId?: string) {
-  const where = tagId ? { tags: { some: { id: tagId } } } : {};
+export async function listGuidelines(tagId?: string, search?: string) {
+  const where: Record<string, unknown> = {};
+
+  if (tagId) {
+    where.tags = { some: { id: tagId } };
+  }
+
+  if (search && search.trim()) {
+    where.content = { contains: search.trim(), mode: 'insensitive' };
+  }
 
   return prisma.guideline.findMany({
     where,
@@ -194,6 +203,12 @@ export async function semanticSearch(
     queryParams.push(params.tagId);
   }
 
+  let whereClause = '';
+  if (params.excludeId) {
+    whereClause = `WHERE g.id <> $${queryParams.length + 1}`;
+    queryParams.push(params.excludeId);
+  }
+
   queryParams.push(limit);
 
   const results = await prisma.$queryRawUnsafe<
@@ -209,6 +224,7 @@ export async function semanticSearch(
      FROM "GuidelineEmbedding" ge
      JOIN "Guideline" g ON g.id = ge."guidelineId"
      ${tagFilter}
+     ${whereClause}
      ORDER BY ge.vector <=> $1::vector
      LIMIT $${queryParams.length}`,
     ...queryParams

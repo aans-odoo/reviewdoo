@@ -150,8 +150,8 @@ router.delete('/:id/references/:refId', async (req: Request, res: Response, next
 router.post('/semantic-search', validateBody(validateSemanticSearchBody), async (req: Request, res: Response, next: NextFunction) => {
   try {
     const userId = req.user!.id;
-    const { query, limit } = req.body as { query: string; limit?: number };
-    const results = await semanticSearch(query, userId, { limit });
+    const { query, limit, excludeId } = req.body as { query: string; limit?: number; excludeId?: string };
+    const results = await semanticSearch(query, userId, { limit, excludeId });
     res.json({ results });
   } catch (err) {
     next(err);

@@ -38,6 +38,7 @@ interface ListParams {
 
 interface SemanticSearchParams {
   limit?: number;
+  excludeId?: string;
 }
 
 export async function create(input: CreateReviewChecklistInput, userId: string) {
@@ -257,6 +258,15 @@ export async function semanticSearch(
   const vector = await provider.generateEmbedding(query);
   const vectorStr = `[${vector.join(',')}]`;
 
+  const queryParams: unknown[] = [vectorStr];
+  let whereClause = '';
+  if (params.excludeId) {
+    whereClause = `WHERE rc.id <> $${queryParams.length + 1}`;
+    queryParams.push(params.excludeId);
+  }
+  queryParams.push(limit);
+  const limitIdx = queryParams.length;
+
   const results = await prisma.$queryRawUnsafe<
     Array<{
       id: string;
@@ -272,10 +282,10 @@ export async function semanticSearch(
             1 - (e.vector <=> $1::vector) as similarity
      FROM "ReviewChecklistEmbedding" e
      JOIN "ReviewChecklist" rc ON rc.id = e."reviewChecklistId"
+     ${whereClause}
      ORDER BY e.vector <=> $1::vector
-     LIMIT $2`,
-    vectorStr,
-    limit
+     LIMIT $${limitIdx}`,
+    ...queryParams
   );
 
   return results.map((r) => ({

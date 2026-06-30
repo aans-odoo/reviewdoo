@@ -54,7 +54,8 @@ function validateSemanticSearchBody(body: unknown): string | null {
 router.get('/', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const tagId = req.query.tagId as string | undefined;
-    const guidelines = await listGuidelines(tagId);
+    const search = req.query.search as string | undefined;
+    const guidelines = await listGuidelines(tagId, search);
     res.json({ guidelines });
   } catch (err) {
     next(err);
@@ -93,8 +94,8 @@ router.delete('/:id', async (req: Request, res: Response, next: NextFunction) =>
 router.post('/semantic-search', validateBody(validateSemanticSearchBody), async (req: Request, res: Response, next: NextFunction) => {
   try {
     const userId = req.user!.id;
-    const { query, limit, tagId } = req.body as { query: string; limit?: number; tagId?: string };
-    const results = await semanticSearch(query, userId, { limit, tagId });
+    const { query, limit, tagId, excludeId } = req.body as { query: string; limit?: number; tagId?: string; excludeId?: string };
+    const results = await semanticSearch(query, userId, { limit, tagId, excludeId });
     res.json({ results });
   } catch (err) {
     next(err);
