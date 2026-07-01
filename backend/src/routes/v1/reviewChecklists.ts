@@ -9,8 +9,11 @@ import {
   addReference,
   removeReference,
   semanticSearch,
+  exportReviewChecklists,
+  importReviewChecklists,
 } from '../../services/reviewChecklistService.js';
 import { authMiddleware } from '../../middleware/auth.js';
+import { requireRole } from '../../middleware/requireRole.js';
 import { validateBody } from '../../middleware/validation.js';
 
 const router = Router();
@@ -85,6 +88,75 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
     const search = req.query.search as string | undefined;
 
     const result = await list({ page, pageSize, language, category, severity, fileType, search });
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/export', requireRole('admin'), async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    const data = await exportReviewChecklists();
+    res.setHeader('Content-Disposition', 'attachment; filename="review-checklists-export.json"');
+    res.json({ reviewChecklists: data, exportedAt: new Date().toISOString(), version: 1 });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/import', requireRole('admin'), async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const userId = req.user!.id;
+    const { reviewChecklists, skipDuplicates, generateMissingEmbeddings } = req.body as {
+      reviewChecklists: Array<{
+        description: string;
+        severity: string;
+        category: string;
+        languages: string[];
+        filePatterns: string[];
+        references?: Array<{ url: string; description?: string | null }>;
+        embedding?: number[];
+      }>;
+      skipDuplicates?: boolean;
+      generateMissingEmbeddings?: boolean;
+    };
+
+    if (!Array.isArray(reviewChecklists) || reviewChecklists.length === 0) {
+      res.status(400).json({ error: { message: 'reviewChecklists array is required and must not be empty' } });
+      return;
+    }
+
+    // Basic validation
+    for (let i = 0; i < reviewChecklists.length; i++) {
+      const c = reviewChecklists[i];
+      if (!c.description || typeof c.description !== 'string') {
+        res.status(400).json({ error: { message: `reviewChecklists[${i}].description is required` } });
+        return;
+      }
+      if (!c.severity || typeof c.severity !== 'string') {
+        res.status(400).json({ error: { message: `reviewChecklists[${i}].severity is required` } });
+        return;
+      }
+      if (!c.category || typeof c.category !== 'string') {
+        res.status(400).json({ error: { message: `reviewChecklists[${i}].category is required` } });
+        return;
+      }
+    }
+
+    const result = await importReviewChecklists(
+      reviewChecklists.map((c) => ({
+        ...c,
+        languages: c.languages ?? [],
+        filePatterns: c.filePatterns ?? [],
+        references: c.references ?? [],
+      })),
+      userId,
+      {
+        skipDuplicates: skipDuplicates ?? true,
+        generateMissingEmbeddings: generateMissingEmbeddings ?? true,
+      }
+    );
+
     res.json(result);
   } catch (err) {
     next(err);

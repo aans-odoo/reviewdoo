@@ -10,6 +10,7 @@ import {
   importGuidelines,
 } from '../../services/guidelineService.js';
 import { authMiddleware } from '../../middleware/auth.js';
+import { requireRole } from '../../middleware/requireRole.js';
 import { validateBody } from '../../middleware/validation.js';
 
 const router = Router();
@@ -102,7 +103,7 @@ router.post('/semantic-search', validateBody(validateSemanticSearchBody), async 
   }
 });
 
-router.get('/export', async (req: Request, res: Response, next: NextFunction) => {
+router.get('/export', requireRole('admin'), async (req: Request, res: Response, next: NextFunction) => {
   try {
     const data = await exportGuidelines();
     res.setHeader('Content-Disposition', 'attachment; filename="guidelines-export.json"');
@@ -112,7 +113,7 @@ router.get('/export', async (req: Request, res: Response, next: NextFunction) =>
   }
 });
 
-router.post('/import', async (req: Request, res: Response, next: NextFunction) => {
+router.post('/import', requireRole('admin'), async (req: Request, res: Response, next: NextFunction) => {
   try {
     const userId = req.user!.id;
     const { guidelines, skipDuplicates, generateMissingEmbeddings } = req.body as {

@@ -9,6 +9,10 @@ function mapCategoryToPrisma(category: string): string {
   return category === 'error-handling' ? 'error_handling' : category;
 }
 
+function mapCategoryFromPrisma(category: string): string {
+  return category === 'error_handling' ? 'error-handling' : category;
+}
+
 interface CreateReviewChecklistInput {
   description: string;
   severity: string;
@@ -297,4 +301,132 @@ export async function semanticSearch(
     filePatterns: r.filePatterns,
     similarityScore: Number(r.similarity),
   }));
+}
+
+// --- Export/Import operations ---
+
+interface ExportedReviewChecklist {
+  description: string;
+  severity: string;
+  category: string;
+  languages: string[];
+  filePatterns: string[];
+  references: Array<{ url: string; description?: string | null }>;
+  embedding?: number[]; // pre-computed vector
+}
+
+export async function exportReviewChecklists(): Promise<ExportedReviewChecklist[]> {
+  const checklists = await prisma.reviewChecklist.findMany({
+    include: { references: true },
+    orderBy: { createdAt: 'asc' },
+  });
+
+  // Fetch embeddings as raw vectors
+  const embeddings = await prisma.$queryRawUnsafe<
+    Array<{ reviewChecklistId: string; vector: string }>
+  >(
+    `SELECT "reviewChecklistId", vector::text FROM "ReviewChecklistEmbedding"`
+  );
+
+  const embeddingMap = new Map<string, number[]>();
+  for (const row of embeddings) {
+    // vector::text returns "[0.1,0.2,...]"
+    const nums = row.vector
+      .replace(/^\[/, '')
+      .replace(/\]$/, '')
+      .split(',')
+      .map(Number);
+    embeddingMap.set(row.reviewChecklistId, nums);
+  }
+
+  return checklists.map((c) => ({
+    description: c.description,
+    severity: c.severity,
+    category: mapCategoryFromPrisma(c.category),
+    languages: c.languages,
+    filePatterns: c.filePatterns,
+    references: c.references.map((r) => ({ url: r.url, description: r.description })),
+    embedding: embeddingMap.get(c.id),
+  }));
+}
+
+export async function importReviewChecklists(
+  data: ExportedReviewChecklist[],
+  userId: string,
+  options: { skipDuplicates?: boolean; generateMissingEmbeddings?: boolean } = {}
+) {
+  const { skipDuplicates = true, generateMissingEmbeddings = true } = options;
+
+  // Only load AI provider if we actually need to generate embeddings
+  const needsProvider = generateMissingEmbeddings && data.some((c) => !c.embedding);
+  let provider: Awaited<ReturnType<typeof getActiveProvider>> | null = null;
+  if (needsProvider) {
+    provider = await getActiveProvider(userId, 'embedding');
+  }
+
+  let imported = 0;
+  let skipped = 0;
+  const errors: Array<{ index: number; description: string; error: string }> = [];
+
+  for (let i = 0; i < data.length; i++) {
+    const item = data[i];
+
+    // Check for duplicate by description if skipDuplicates
+    if (skipDuplicates) {
+      const existing = await prisma.reviewChecklist.findFirst({
+        where: { description: item.description },
+      });
+      if (existing) {
+        skipped++;
+        continue;
+      }
+    }
+
+    try {
+      const checklist = await prisma.reviewChecklist.create({
+        data: {
+          description: item.description,
+          severity: item.severity as any,
+          category: mapCategoryToPrisma(item.category) as any,
+          languages: item.languages ?? [],
+          filePatterns: item.filePatterns ?? [],
+          createdById: userId,
+          references: item.references?.length
+            ? {
+                create: item.references.map((ref) => ({
+                  url: ref.url,
+                  description: ref.description ?? undefined,
+                })),
+              }
+            : undefined,
+        },
+      });
+
+      // Use exported embedding or generate a new one
+      let vector = item.embedding;
+      if (!vector && generateMissingEmbeddings && provider) {
+        vector = await provider.generateEmbedding(item.description);
+      }
+
+      if (vector) {
+        const vectorStr = `[${vector.join(',')}]`;
+        await prisma.$executeRawUnsafe(
+          `INSERT INTO "ReviewChecklistEmbedding" (id, vector, "reviewChecklistId", "createdAt")
+           VALUES (gen_random_uuid(), $1::vector, $2, NOW())`,
+          vectorStr,
+          checklist.id
+        );
+      }
+
+      imported++;
+    } catch (err: any) {
+      errors.push({
+        index: i,
+        description: item.description.substring(0, 80),
+        error: err.message ?? 'Unknown error',
+      });
+    }
+  }
+
+  return { imported, skipped, errors, total: data.length };
 }
