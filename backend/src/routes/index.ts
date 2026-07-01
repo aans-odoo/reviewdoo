@@ -7,6 +7,7 @@ import reviewChecklistRoutes from './v1/reviewChecklists.js';
 import guidelineRoutes from './v1/guidelines.js';
 import tagRoutes from './v1/tags.js';
 import retrievalRoutes from './v1/retrieval.js';
+import mcpClientRoutes from './v1/mcpClients.js';
 
 const router = Router();
 
@@ -18,5 +19,6 @@ router.use('/review-checklists', reviewChecklistRoutes);
 router.use('/guidelines', guidelineRoutes);
 router.use('/tags', tagRoutes);
 router.use('/retrieval', retrievalRoutes);
+router.use('/mcp-clients', mcpClientRoutes);
 
 export default router;
