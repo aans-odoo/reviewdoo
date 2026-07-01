@@ -23,7 +23,10 @@ export const InitInputSchema = z.object({});
  *     diff and the list of changed files without guessing,
  *   - chains the existing guideline tools and the new checklist tool, and
  *   - frames the whole thing as a self-check the developer runs *before*
- *     opening a PR — not an authoritative AI review.
+ *     opening a PR — not an authoritative AI review, and
+ *   - constrains the reporting step with strict anti-hallucination rules so the
+ *     agent only surfaces confirmed, actionable violations on changed lines
+ *     instead of waffling, self-contradicting, or listing rules that passed.
  *
  * Kept as a module constant so it's deterministic and trivially testable.
  */
@@ -75,16 +78,53 @@ Call \`get_review_checklists\` with the changed file paths from step 2:
 \`{ "files": [<changed file paths>] }\`. This returns only the checklist items
 that apply to those files — verify each against the diff.
 
-## 5. Report findings
-Check the diff against both the guidelines and the checklists. Group findings by
-severity (critical → major → minor → suggestion). For each finding include:
+## 5. Review the diff against the rules
+Before writing anything, evaluate the diff against every guideline and checklist
+item you fetched. Follow these rules strictly to keep the output clean and
+trustworthy:
 
-- The file and line range (or "commit message" for message-level findings).
-- The specific guideline or checklist item it relates to (quote it).
-- A concrete suggested fix.
+**Only report confirmed violations.**
+- Report an item only if you can point to the exact added/changed line that
+  breaks a specific rule. If you are not certain it is a violation, do not report
+  it. There is no "borderline", "possibly", or "worth noting" category; when in
+  doubt, leave it out.
+- Never list something that passes. Do not write a checkmark, "this is fine",
+  "this actually passes", or explain why a rule was not violated. The report
+  contains violations only.
+- Do not contradict yourself. If your analysis of an item concludes it passes,
+  it must not appear in the report at all.
 
-If nothing applies or there are no issues, say so plainly so the developer knows
-they're clear to submit.`;
+**Only judge what you can verify.**
+- Only evaluate lines that are added or modified in the diff. Never flag
+  pre-existing or unchanged code, even if it violates a rule.
+- Do not eyeball things you cannot measure reliably. For length rules (e.g. max
+  line length, commit-title length), actually count the characters or run a
+  command before claiming a violation. If you cannot verify it precisely, do not
+  report it.
+- Do not speculate about intent, runtime behavior, or files you did not read.
+
+**Every finding must be actionable.**
+- Each finding maps to exactly one specific guideline or checklist item.
+- Do not invent rules that were not in the fetched guidelines or checklists.
+- Skip vague "consider whether..." notes unless a checklist item explicitly
+  calls for that judgment.
+
+## 6. Report findings
+Output only the confirmed violations from step 5, grouped by severity
+(critical, then major, minor, suggestion). Omit any severity group that has no
+findings. For each finding include:
+
+- The file and exact line number/range (or "commit message" for message-level
+  findings).
+- The specific guideline or checklist item it violates, quoted verbatim.
+- A concrete suggested fix (show the corrected code/text where practical).
+
+Do not include a per-item pass/fail walkthrough, a character-count play-by-play,
+or reasoning about rules that were satisfied. Keep it to the violations plus a
+one-line summary of what to fix.
+
+If there are no confirmed violations, say so in one sentence: the developer is
+clear to submit. Do not pad the response with rules that passed.`;
 
 /**
  * Builds the handler for the `init` MCP tool. The handler is pure: it always
