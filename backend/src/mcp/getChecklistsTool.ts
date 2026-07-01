@@ -27,7 +27,25 @@ export const GetChecklistsInputSchema = z.object({
     .array(z.string().trim().min(1).max(100))
     .max(50)
     .optional(),
+  limit: z
+    .number()
+    .int()
+    .min(1)
+    .max(200)
+    .optional()
+    .describe(
+      'Maximum number of checklist items to return (default 50). The most diff-specific, highest-severity items are kept; the rest are summarised as omitted.'
+    ),
 });
+
+/**
+ * Default cap on returned checklist items. The matcher can surface every
+ * checklist that applies to the changed files; for a broad diff that can be
+ * a lot, so we return the most relevant ones (ranked by specificity then
+ * severity) and tell the caller how many were omitted. Keeps the IDE's
+ * context window focused without silently dropping high-value items.
+ */
+export const DEFAULT_CHECKLIST_LIMIT = 50;
 
 /**
  * Dependencies injected into the `get_review_checklists` handler. Keeping the
@@ -67,7 +85,11 @@ export function makeGetChecklistsHandler(deps: GetChecklistsDeps) {
         content: [
           {
             type: 'text',
-            text: formatChecklistsAsMarkdown(matched, args.files),
+            text: formatChecklistsAsMarkdown(
+              matched,
+              args.files,
+              args.limit ?? DEFAULT_CHECKLIST_LIMIT
+            ),
           },
         ],
       };

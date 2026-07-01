@@ -25,10 +25,22 @@ export interface MatchableChecklist {
   references: Array<{ url: string; description?: string | null }>;
 }
 
+/**
+ * Why a checklist matched the diff, ordered from most to least specific:
+ *   - `file-pattern` — one of its globs matched a changed file (most specific).
+ *   - `language`     — one of its languages matched a changed file's language.
+ *   - `general`      — it has no patterns/languages, so it applies broadly.
+ *
+ * Used to rank diff-specific checklists above broad ones in the response.
+ */
+export type MatchReason = 'file-pattern' | 'language' | 'general';
+
 /** A checklist that matched the diff, plus why it matched. */
 export interface MatchedChecklist extends MatchableChecklist {
   /** True when the checklist has no patterns/languages and applies broadly. */
   isGeneral: boolean;
+  /** How the checklist matched — drives relevance ordering in the response. */
+  matchReason: MatchReason;
 }
 
 /**
@@ -158,8 +170,11 @@ export function globMatch(pattern: string, filePath: string): boolean {
  *     explicitly supplied language (case-insensitive), OR
  *   - it has neither patterns nor languages (a "general" checklist).
  *
- * Results preserve the input order of `checklists`; callers that need a
- * specific ordering (e.g. by severity) should sort the result.
+ * Each result carries a {@link MatchReason} (`file-pattern` > `language` >
+ * `general`) so callers can rank diff-specific checklists above broad ones.
+ * Results otherwise preserve the input order of `checklists`; callers that need
+ * a specific ordering (e.g. by severity then specificity) should sort the
+ * result — see `findChecklistsForFiles`.
  */
 export function matchChecklists(
   checklists: MatchableChecklist[],
@@ -178,7 +193,7 @@ export function matchChecklists(
     const hasLanguages = checklist.languages.length > 0;
 
     if (!hasPatterns && !hasLanguages) {
-      matched.push({ ...checklist, isGeneral: true });
+      matched.push({ ...checklist, isGeneral: true, matchReason: 'general' });
       continue;
     }
 
@@ -194,8 +209,13 @@ export function matchChecklists(
         fileLangs.has(lang.trim().toLowerCase())
       );
 
-    if (patternHit || languageHit) {
-      matched.push({ ...checklist, isGeneral: false });
+    // A file-pattern hit is the most specific signal that the checklist
+    // applies to *this* diff, so it takes precedence over a language hit when
+    // both are true.
+    if (patternHit) {
+      matched.push({ ...checklist, isGeneral: false, matchReason: 'file-pattern' });
+    } else if (languageHit) {
+      matched.push({ ...checklist, isGeneral: false, matchReason: 'language' });
     }
   }
 

@@ -123,7 +123,7 @@ export function buildMcpServer(): McpServer {
     {
       title: 'Get Review Checklists',
       description:
-        'Returns the review checklist items relevant to a set of changed files (matched by file pattern and language), so only the checks that apply to the diff are surfaced. Pass the changed file paths as `{ "files": ["src/app.ts", ...] }`; optionally add `languages` when the language is not obvious from the extension. Call this after fetching guidelines, using the changed-file list from the diff.',
+        'Returns the review checklist items relevant to a set of changed files (matched by file pattern and language), ranked most-relevant first (diff-specific before general, higher severity first) and capped at 50 by default. Pass the changed file paths as `{ "files": ["src/app.ts", ...] }`; optionally add `languages` when the language is not obvious from the extension, or `limit` to change the cap. Call this after fetching guidelines, using the changed-file list from the diff.',
       inputSchema: GetChecklistsInputSchema.shape,
       annotations: { readOnlyHint: true, idempotentHint: true },
     },

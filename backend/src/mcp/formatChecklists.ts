@@ -24,10 +24,16 @@ function formatCategory(category: string): string {
  *
  * `files` is echoed back in the header so the caller can confirm which changed
  * files the selection was derived from.
+ *
+ * When `limit` is provided and fewer items are shown than matched, the input is
+ * assumed to be pre-ranked (most relevant first — see `findChecklistsForFiles`)
+ * so the top `limit` are kept, and a footer tells the caller how many were
+ * omitted and how to narrow the result.
  */
 export function formatChecklistsAsMarkdown(
   checklists: MatchedChecklist[],
-  files: string[]
+  files: string[],
+  limit?: number
 ): string {
   const fileCount = files.length;
   const fileSummary =
@@ -43,10 +49,17 @@ export function formatChecklistsAsMarkdown(
     ].join('\n');
   }
 
-  // Group by severity, preserving the (already severity-sorted) input order
-  // within each bucket.
+  const total = checklists.length;
+  const shown =
+    typeof limit === 'number' && total > limit
+      ? checklists.slice(0, limit)
+      : checklists;
+  const omitted = total - shown.length;
+
+  // Group by severity, preserving the (already severity- then relevance-sorted)
+  // input order within each bucket.
   const groups = new Map<string, MatchedChecklist[]>();
-  for (const c of checklists) {
+  for (const c of shown) {
     const key = KNOWN_SEVERITY_SET.has(c.severity) ? c.severity : 'other';
     const bucket = groups.get(key);
     if (bucket) {
@@ -56,8 +69,13 @@ export function formatChecklistsAsMarkdown(
     }
   }
 
+  const heading =
+    omitted > 0
+      ? `## Review checklists (showing ${shown.length} most relevant of ${total} that apply to ${fileSummary})`
+      : `## Review checklists (${total} apply to ${fileSummary})`;
+
   const lines: string[] = [
-    `## Review checklists (${checklists.length} apply to ${fileSummary})`,
+    heading,
     '',
     'Verify each item against your changes before opening the PR.',
     '',
@@ -77,6 +95,13 @@ export function formatChecklistsAsMarkdown(
   // Drop the trailing blank line emitted after the last group.
   if (lines[lines.length - 1] === '') {
     lines.pop();
+  }
+
+  if (omitted > 0) {
+    lines.push('');
+    lines.push(
+      `> ${omitted} less-relevant checklist${omitted === 1 ? '' : 's'} omitted. Narrow the changed-file list (or review fewer files at a time) to see more specific matches.`
+    );
   }
 
   return lines.join('\n');
