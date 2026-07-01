@@ -2,7 +2,7 @@ import { Router } from 'express';
 import type { Request, Response, NextFunction } from 'express';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { buildMcpServer } from '../mcp/mcpServer.js';
-import { recordMcpConnection, touchClient } from '../mcp/clientTracker.js';
+import { recordMcpActivity } from '../mcp/clientTracker.js';
 
 /**
  * Best-effort source IP for a request. Prefers the first hop in
@@ -21,17 +21,16 @@ function extractIp(req: Request): string | null {
 }
 
 /**
- * Extracts the JSON-RPC method and, if it's an `initialize` request, the
- * client identity from the body. Returns null method for unrecognizable bodies.
+ * Extracts the client identity from a JSON-RPC MCP request body. `clientInfo`
+ * and `protocolVersion` are only present on `initialize` requests; everything
+ * is left null when absent.
  */
 function extractRequestInfo(body: unknown): {
-  method: string | null;
   clientName: string | null;
   clientVersion: string | null;
   protocolVersion: string | null;
 } {
   const result = {
-    method: null as string | null,
     clientName: null as string | null,
     clientVersion: null as string | null,
     protocolVersion: null as string | null,
@@ -41,8 +40,6 @@ function extractRequestInfo(body: unknown): {
     | Record<string, unknown>
     | undefined;
   if (!msg || typeof msg !== 'object') return result;
-
-  if (typeof msg.method === 'string') result.method = msg.method;
 
   const params = msg.params as Record<string, unknown> | undefined;
   if (params && typeof params === 'object') {
@@ -82,27 +79,21 @@ const router = Router();
 
 router.post('/', async (req: Request, res: Response, next: NextFunction) => {
   try {
-    // Track connected clients. Only `initialize` counts as a "connection".
-    // Other requests just keep the client's lastSeenAt fresh.
+    // Track the client behind this request so the admin feed can show who's
+    // connected. Every request is an upsert: `initialize` carries the IDE's
+    // clientInfo, other requests just refresh (or minimally recreate) the
+    // client. Fire-and-forget — never blocks or fails the MCP request.
     const info = extractRequestInfo(req.body);
-    const ipAddress = extractIp(req);
-    const userAgent =
-      typeof req.headers['user-agent'] === 'string'
-        ? req.headers['user-agent']
-        : null;
-
-    if (info.method === 'initialize') {
-      recordMcpConnection({
-        clientName: info.clientName,
-        clientVersion: info.clientVersion,
-        protocolVersion: info.protocolVersion,
-        ipAddress,
-        userAgent,
-      });
-    } else {
-      // Keep existing client's activity timestamp fresh
-      touchClient(ipAddress, userAgent);
-    }
+    recordMcpActivity({
+      clientName: info.clientName,
+      clientVersion: info.clientVersion,
+      protocolVersion: info.protocolVersion,
+      ipAddress: extractIp(req),
+      userAgent:
+        typeof req.headers['user-agent'] === 'string'
+          ? req.headers['user-agent']
+          : null,
+    });
 
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined,

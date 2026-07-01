@@ -2,18 +2,21 @@ import { EventEmitter } from 'node:events';
 import crypto from 'node:crypto';
 
 /**
- * In-memory registry of MCP clients that have connected to the `/mcp`
- * endpoint. A "connection" is defined as an `initialize` JSON-RPC request —
- * the MCP handshake. Since the endpoint is stateless HTTP (no persistent
- * socket), a client is considered "connected" if it sent an `initialize`
- * within the last {@link ACTIVE_WINDOW_MS}.
+ * In-memory registry of MCP clients talking to the `/mcp` endpoint. Purely
+ * live state — nothing is persisted. If the server restarts the list is lost
+ * and rebuilt from real traffic as clients make their next request. This is a
+ * deliberate choice: the `/mcp` endpoint is stateless HTTP with no persistent
+ * socket, so persisting the list would risk showing clients that have actually
+ * disconnected. We prefer losing the list on restart over showing stale data.
  *
- * The endpoint is unauthenticated, so there is no user identity. We show:
- *   - IDE name & version (from `clientInfo` in the `initialize` params)
- *   - Protocol version
- *   - Source IP
- *   - User-Agent header
- *   - When they connected (first seen) and last activity
+ * Every request is an upsert keyed on IP + User-Agent:
+ *   - `initialize` supplies the IDE `clientInfo` (name/version) + protocol.
+ *   - Any other request (tool call, ping, ...) refreshes an existing client or
+ *     creates a minimal one, so clients reappear right after a restart on their
+ *     next call.
+ *
+ * The endpoint is unauthenticated, so there's no user identity — we surface the
+ * IDE name/version, protocol version, source IP, and User-Agent.
  */
 
 export interface McpClientRecord {
@@ -27,7 +30,12 @@ export interface McpClientRecord {
   lastSeenAt: string;
 }
 
-export interface RecordMcpConnectionInput {
+/** A client record plus a computed `connected` flag for the UI. */
+export interface McpClientView extends McpClientRecord {
+  connected: boolean;
+}
+
+export interface RecordMcpActivityInput {
   clientName?: string | null;
   clientVersion?: string | null;
   protocolVersion?: string | null;
@@ -35,8 +43,11 @@ export interface RecordMcpConnectionInput {
   userAgent?: string | null;
 }
 
-/** How long since the last activity before a client drops off the feed. */
-export const ACTIVE_WINDOW_MS = 5 * 60_000; // 5 minutes
+/** Recent activity within this window ⇒ the client is shown as "connected". */
+export const ACTIVE_WINDOW_MS = 10 * 60_000; // 10 minutes
+
+/** Clients with no activity beyond this are dropped from the registry. */
+export const RETENTION_MS = 60 * 60_000; // 1 hour
 
 const clients = new Map<string, McpClientRecord>();
 const emitter = new EventEmitter();
@@ -53,11 +64,13 @@ function computeClientKey(
 }
 
 /**
- * Records a client connection (called only when we see an `initialize`
- * request). If the same client reconnects, we update `lastSeenAt` but
- * preserve the original `connectedAt`.
+ * Records activity from a client and notifies subscribers. Called on every
+ * MCP request. `clientInfo` fields (name/version/protocol) are only present on
+ * `initialize`, so we apply them when supplied and otherwise leave the
+ * existing values untouched. Never throws — tracking must not disrupt an MCP
+ * request.
  */
-export function recordMcpConnection(input: RecordMcpConnectionInput): void {
+export function recordMcpActivity(input: RecordMcpActivityInput): void {
   try {
     const ipAddress = input.ipAddress ?? null;
     const userAgent = input.userAgent ?? null;
@@ -67,7 +80,6 @@ export function recordMcpConnection(input: RecordMcpConnectionInput): void {
     const existing = clients.get(clientKey);
     if (existing) {
       existing.lastSeenAt = now;
-      // Update identity in case it changed (unlikely but defensive)
       if (input.clientName) existing.clientName = input.clientName;
       if (input.clientVersion) existing.clientVersion = input.clientVersion;
       if (input.protocolVersion) existing.protocolVersion = input.protocolVersion;
@@ -88,61 +100,37 @@ export function recordMcpConnection(input: RecordMcpConnectionInput): void {
 
     emitter.emit('change');
   } catch {
-    // Tracking is observational — never disrupt the MCP request.
+    // Observational — never disrupt the MCP request.
   }
 }
 
 /**
- * Called on any MCP request other than `initialize` (tool calls, pings, tool
- * listing, ...) to keep a connected client's `lastSeenAt` fresh. Keyed on
- * IP + User-Agent — the same identity used for `initialize` — so follow-up
- * requests, which don't carry `clientInfo`, still match the original record.
- *
- * If we've never seen an `initialize` from this client, it's a no-op: we only
- * surface clients that properly handshake.
+ * Returns all tracked clients (connected first, then most-recently-seen), each
+ * annotated with a `connected` flag. Prunes entries past {@link RETENTION_MS}.
  */
-export function touchClient(
-  ipAddress: string | null,
-  userAgent: string | null,
-): void {
-  try {
-    const clientKey = computeClientKey(ipAddress, userAgent);
-    const existing = clients.get(clientKey);
-    if (existing) {
-      existing.lastSeenAt = new Date().toISOString();
-      emitter.emit('change');
-    }
-  } catch {
-    // no-op
-  }
-}
-
-/**
- * Returns currently connected clients (seen within {@link ACTIVE_WINDOW_MS}),
- * most recently connected first. Prunes stale entries.
- */
-export function getActiveClients(): McpClientRecord[] {
-  const cutoff = Date.now() - ACTIVE_WINDOW_MS;
-  const active: McpClientRecord[] = [];
+export function getClients(): McpClientView[] {
+  const nowMs = Date.now();
+  const retentionCutoff = nowMs - RETENTION_MS;
+  const activeCutoff = nowMs - ACTIVE_WINDOW_MS;
+  const views: McpClientView[] = [];
 
   for (const [key, record] of clients) {
-    if (new Date(record.lastSeenAt).getTime() >= cutoff) {
-      active.push(record);
-    } else {
+    const lastSeenMs = new Date(record.lastSeenAt).getTime();
+    if (lastSeenMs < retentionCutoff) {
       clients.delete(key);
+      continue;
     }
+    views.push({ ...record, connected: lastSeenMs >= activeCutoff });
   }
 
-  active.sort(
-    (a, b) =>
-      new Date(b.connectedAt).getTime() - new Date(a.connectedAt).getTime(),
-  );
-  return active;
+  views.sort((a, b) => {
+    if (a.connected !== b.connected) return a.connected ? -1 : 1;
+    return new Date(b.lastSeenAt).getTime() - new Date(a.lastSeenAt).getTime();
+  });
+  return views;
 }
 
-/**
- * Subscribes to registry changes. Returns an unsubscribe function.
- */
+/** Subscribes to registry changes. Returns an unsubscribe function. */
 export function subscribe(listener: () => void): () => void {
   emitter.on('change', listener);
   return () => {

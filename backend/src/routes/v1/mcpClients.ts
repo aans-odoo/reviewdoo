@@ -3,7 +3,7 @@ import type { Request, Response, NextFunction } from 'express';
 import { authMiddleware } from '../../middleware/auth.js';
 import { requireRole } from '../../middleware/requireRole.js';
 import { verifyToken } from '../../services/authService.js';
-import { getActiveClients, subscribe } from '../../mcp/clientTracker.js';
+import { getClients, subscribe } from '../../mcp/clientTracker.js';
 
 /**
  * Admin-only endpoints exposing the live set of MCP clients currently talking
@@ -25,7 +25,7 @@ router.get(
   requireRole('admin'),
   (_req: Request, res: Response, next: NextFunction) => {
     try {
-      res.json({ clients: getActiveClients() });
+      res.json({ clients: getClients() });
     } catch (err) {
       next(err);
     }
@@ -71,7 +71,7 @@ router.get('/stream', async (req: Request, res: Response) => {
   res.flushHeaders?.();
 
   const send = (): void => {
-    res.write(`event: clients\ndata: ${JSON.stringify(getActiveClients())}\n\n`);
+    res.write(`event: clients\ndata: ${JSON.stringify(getClients())}\n\n`);
   };
 
   // Push the current state immediately, then on every change.
