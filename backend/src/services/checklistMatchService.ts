@@ -55,6 +55,7 @@ export async function findChecklistsForFiles(
 ): Promise<MatchedChecklist[]> {
   const rows = await prisma.reviewChecklist.findMany({
     include: {
+      category: true,
       references: { select: { url: true, description: true } },
     },
   });
@@ -63,7 +64,7 @@ export async function findChecklistsForFiles(
     id: row.id,
     description: row.description,
     severity: String(row.severity),
-    category: String(row.category),
+    category: row.category?.name ?? '',
     languages: row.languages,
     filePatterns: row.filePatterns,
     references: row.references,

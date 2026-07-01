@@ -89,6 +89,30 @@ async function main() {
 
   console.log('  ✓ Created 3 tags (CSS, JavaScript, Python)');
 
+  // --- Categories (admin-managed review checklist categories) ---
+  console.log('Creating categories...');
+
+  const DEFAULT_CATEGORIES = [
+    'security',
+    'performance',
+    'readability',
+    'architecture',
+    'testing',
+    'error-handling',
+    'accessibility',
+    'other',
+  ];
+
+  for (const name of DEFAULT_CATEGORIES) {
+    await prisma.category.upsert({
+      where: { name },
+      update: {},
+      create: { name },
+    });
+  }
+
+  console.log(`  ✓ Ensured ${DEFAULT_CATEGORIES.length} default categories`);
+
   // --- AI Model Configs ---
   console.log('Creating AI model configs...');
 

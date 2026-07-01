@@ -47,7 +47,8 @@ async function getEmbeddingProvider(userId?: string): Promise<{ provider: AIProv
 }
 
 function buildReviewChecklistText(item: RankedChecklistItem): string {
-  return `[${item.severity}] [${item.category}] ${item.description}`;
+  const cat = item.category?.trim() ? ` [${item.category}]` : '';
+  return `[${item.severity}]${cat} ${item.description}`;
 }
 
 function buildGuidelineText(guideline: RankedGuideline): string {
@@ -139,24 +140,26 @@ async function queryReviewChecklists(
 
   if (language) {
     query = `
-      SELECT rc.id, rc.description, rc.severity, rc.category, rc.languages,
+      SELECT rc.id, rc.description, rc.severity, cat.name as category, rc.languages,
              rc."filePatterns",
              (SELECT COUNT(*)::int FROM "Reference" r WHERE r."reviewChecklistId" = rc.id) as "referenceCount",
              1 - (e.vector <=> $1::vector) as similarity
       FROM "ReviewChecklistEmbedding" e
       JOIN "ReviewChecklist" rc ON rc.id = e."reviewChecklistId"
+      LEFT JOIN "Category" cat ON cat.id = rc."categoryId"
       WHERE $2 = ANY(rc.languages)
       ORDER BY e.vector <=> $1::vector
       LIMIT $3`;
     params.push(language, limit);
   } else {
     query = `
-      SELECT rc.id, rc.description, rc.severity, rc.category, rc.languages,
+      SELECT rc.id, rc.description, rc.severity, cat.name as category, rc.languages,
              rc."filePatterns",
              (SELECT COUNT(*)::int FROM "Reference" r WHERE r."reviewChecklistId" = rc.id) as "referenceCount",
              1 - (e.vector <=> $1::vector) as similarity
       FROM "ReviewChecklistEmbedding" e
       JOIN "ReviewChecklist" rc ON rc.id = e."reviewChecklistId"
+      LEFT JOIN "Category" cat ON cat.id = rc."categoryId"
       ORDER BY e.vector <=> $1::vector
       LIMIT $2`;
     params.push(limit);
@@ -167,7 +170,7 @@ async function queryReviewChecklists(
       id: string;
       description: string;
       severity: string;
-      category: string;
+      category: string | null;
       languages: string[];
       filePatterns: string[];
       referenceCount: number;

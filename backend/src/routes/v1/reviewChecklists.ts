@@ -25,7 +25,8 @@ function validateCreateBody(body: unknown): string | null {
   if (!b) return 'Request body is required';
   if (typeof b.description !== 'string' || !b.description.trim()) return 'description is required';
   if (typeof b.severity !== 'string' || !b.severity.trim()) return 'severity is required';
-  if (typeof b.category !== 'string' || !b.category.trim()) return 'category is required';
+  if (b.category !== undefined && b.category !== null && typeof b.category !== 'string')
+    return 'category must be a string';
   if (!Array.isArray(b.languages)) return 'languages must be an array';
   if (!Array.isArray(b.filePatterns)) return 'filePatterns must be an array';
   if (b.references !== undefined) {
@@ -52,8 +53,8 @@ function validateUpdateBody(body: unknown): string | null {
     return 'description must be a non-empty string';
   if (b.severity !== undefined && (typeof b.severity !== 'string' || !b.severity.trim()))
     return 'severity must be a non-empty string';
-  if (b.category !== undefined && (typeof b.category !== 'string' || !b.category.trim()))
-    return 'category must be a non-empty string';
+  if (b.category !== undefined && b.category !== null && typeof b.category !== 'string')
+    return 'category must be a string';
   if (b.languages !== undefined && !Array.isArray(b.languages))
     return 'languages must be an array';
   if (b.filePatterns !== undefined && !Array.isArray(b.filePatterns))
@@ -137,8 +138,8 @@ router.post('/import', requireRole('admin'), async (req: Request, res: Response,
         res.status(400).json({ error: { message: `reviewChecklists[${i}].severity is required` } });
         return;
       }
-      if (!c.category || typeof c.category !== 'string') {
-        res.status(400).json({ error: { message: `reviewChecklists[${i}].category is required` } });
+      if (c.category !== undefined && c.category !== null && typeof c.category !== 'string') {
+        res.status(400).json({ error: { message: `reviewChecklists[${i}].category must be a string` } });
         return;
       }
     }

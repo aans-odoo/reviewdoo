@@ -55,7 +55,8 @@ model ReviewChecklist {
   id            String                    @id @default(uuid())
   description   String
   severity      Severity
-  category      Category
+  categoryId    String?
+  category      Category?                 @relation(fields: [categoryId], references: [id], onDelete: SetNull)
   languages     String[]
   filePatterns  String[]
   upvoteCount   Int                       @default(0)
@@ -72,7 +73,7 @@ model ReviewChecklist {
   embedding     ReviewChecklistEmbedding?
 
   @@index([severity])
-  @@index([category])
+  @@index([categoryId])
   @@index([languages])
   @@index([createdById])
 }
@@ -157,15 +158,12 @@ enum Severity {
   suggestion
 }
 
-enum Category {
-  security
-  performance
-  readability
-  architecture
-  testing
-  error_handling
-  accessibility
-  other
+model Category {
+  id         String            @id @default(uuid())
+  name       String            @unique
+  createdAt  DateTime          @default(now())
+  updatedAt  DateTime          @updatedAt
+  checklists ReviewChecklist[]
 }
 
 enum AIUsageType {

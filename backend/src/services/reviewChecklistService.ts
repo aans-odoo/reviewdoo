@@ -1,22 +1,41 @@
 import { PrismaClient, Prisma } from '@prisma/client';
 import { getActiveProvider } from './aiConfigService.js';
 import { NotFoundError, ServiceUnavailableError, ValidationError } from '../utils/errors.js';
-import type { Category } from '../types/domain.js';
 
 const prisma = new PrismaClient();
 
-function mapCategoryToPrisma(category: string): string {
-  return category === 'error-handling' ? 'error_handling' : category;
+const CHECKLIST_INCLUDE = {
+  category: true,
+  references: true,
+  createdBy: { select: { id: true, name: true, email: true } },
+  updatedBy: { select: { id: true, name: true, email: true } },
+} satisfies Prisma.ReviewChecklistInclude;
+
+/**
+ * Builds the nested write for the category relation from a category name.
+ * `connectOrCreate` keeps a checklist's category and the Category table in
+ * sync even if a brand-new name arrives (e.g. via import). Returns undefined
+ * when no category is supplied.
+ */
+function categoryWrite(name: string | null | undefined) {
+  const n = typeof name === 'string' ? name.trim() : '';
+  if (!n) return undefined;
+  return { connectOrCreate: { where: { name: n }, create: { name: n } } };
 }
 
-function mapCategoryFromPrisma(category: string): string {
-  return category === 'error_handling' ? 'error-handling' : category;
+/** Flattens the category relation down to its name so the API stays name-based. */
+function serialize<T extends { category?: { name: string } | null }>(item: T) {
+  const { category, categoryId: _categoryId, ...rest } = item as T & {
+    category?: { name: string } | null;
+    categoryId?: string | null;
+  };
+  return { ...rest, category: category?.name ?? null };
 }
 
 interface CreateReviewChecklistInput {
   description: string;
   severity: string;
-  category: string;
+  category?: string | null;
   languages: string[];
   filePatterns: string[];
   references?: Array<{ url: string; description?: string }>;
@@ -25,7 +44,7 @@ interface CreateReviewChecklistInput {
 interface UpdateReviewChecklistInput {
   description?: string;
   severity?: string;
-  category?: string;
+  category?: string | null;
   languages?: string[];
   filePatterns?: string[];
 }
@@ -54,10 +73,10 @@ export async function create(input: CreateReviewChecklistInput, userId: string) 
     data: {
       description: input.description,
       severity: input.severity as any,
-      category: mapCategoryToPrisma(input.category) as any,
+      category: categoryWrite(input.category),
       languages: input.languages,
       filePatterns: input.filePatterns,
-      createdById: userId,
+      createdBy: { connect: { id: userId } },
       references: input.references?.length
         ? {
             create: input.references.map((ref) => ({
@@ -67,11 +86,7 @@ export async function create(input: CreateReviewChecklistInput, userId: string) 
           }
         : undefined,
     },
-    include: {
-      references: true,
-      createdBy: { select: { id: true, name: true, email: true } },
-      updatedBy: { select: { id: true, name: true, email: true } },
-    },
+    include: CHECKLIST_INCLUDE,
   });
 
   await prisma.$executeRawUnsafe(
@@ -81,7 +96,7 @@ export async function create(input: CreateReviewChecklistInput, userId: string) 
     reviewChecklist.id
   );
 
-  return reviewChecklist;
+  return serialize(reviewChecklist);
 }
 
 export async function update(id: string, input: UpdateReviewChecklistInput, userId: string) {
@@ -90,22 +105,20 @@ export async function update(id: string, input: UpdateReviewChecklistInput, user
     throw new NotFoundError('Review checklist not found');
   }
 
-  const data: Record<string, unknown> = { updatedById: userId };
+  const data: Prisma.ReviewChecklistUpdateInput = { updatedBy: { connect: { id: userId } } };
 
   if (input.description !== undefined) data.description = input.description;
-  if (input.severity !== undefined) data.severity = input.severity;
-  if (input.category !== undefined) data.category = mapCategoryToPrisma(input.category);
+  if (input.severity !== undefined) data.severity = input.severity as any;
+  if (input.category !== undefined) {
+    data.category = categoryWrite(input.category) ?? { disconnect: true };
+  }
   if (input.languages !== undefined) data.languages = input.languages;
   if (input.filePatterns !== undefined) data.filePatterns = input.filePatterns;
 
   const updated = await prisma.reviewChecklist.update({
     where: { id },
     data,
-    include: {
-      references: true,
-      createdBy: { select: { id: true, name: true, email: true } },
-      updatedBy: { select: { id: true, name: true, email: true } },
-    },
+    include: CHECKLIST_INCLUDE,
   });
 
   if (input.description !== undefined && input.description !== existing.description) {
@@ -125,7 +138,7 @@ export async function update(id: string, input: UpdateReviewChecklistInput, user
     );
   }
 
-  return updated;
+  return serialize(updated);
 }
 
 export async function deleteItem(id: string) {
@@ -140,18 +153,14 @@ export async function deleteItem(id: string) {
 export async function getById(id: string) {
   const item = await prisma.reviewChecklist.findUnique({
     where: { id },
-    include: {
-      references: true,
-      createdBy: { select: { id: true, name: true, email: true } },
-      updatedBy: { select: { id: true, name: true, email: true } },
-    },
+    include: CHECKLIST_INCLUDE,
   });
 
   if (!item) {
     throw new NotFoundError('Review checklist not found');
   }
 
-  return item;
+  return serialize(item);
 }
 
 export async function list(params: ListParams) {
@@ -166,7 +175,7 @@ export async function list(params: ListParams) {
   }
 
   if (params.category) {
-    where.category = mapCategoryToPrisma(params.category) as any;
+    where.category = { name: params.category };
   }
 
   if (params.severity) {
@@ -188,6 +197,7 @@ export async function list(params: ListParams) {
       take: pageSize,
       orderBy: { createdAt: 'desc' },
       include: {
+        category: true,
         _count: { select: { references: true } },
       },
     }),
@@ -199,7 +209,7 @@ export async function list(params: ListParams) {
       id: item.id,
       description: item.description,
       severity: item.severity,
-      category: item.category,
+      category: item.category?.name ?? null,
       languages: item.languages,
       filePatterns: item.filePatterns,
       referenceCount: item._count.references,
@@ -276,16 +286,17 @@ export async function semanticSearch(
       id: string;
       description: string;
       severity: string;
-      category: string;
+      category: string | null;
       languages: string[];
       filePatterns: string[];
       similarity: number;
     }>
   >(
-    `SELECT rc.id, rc.description, rc.severity, rc.category, rc.languages, rc."filePatterns",
+    `SELECT rc.id, rc.description, rc.severity, cat.name as category, rc.languages, rc."filePatterns",
             1 - (e.vector <=> $1::vector) as similarity
      FROM "ReviewChecklistEmbedding" e
      JOIN "ReviewChecklist" rc ON rc.id = e."reviewChecklistId"
+     LEFT JOIN "Category" cat ON cat.id = rc."categoryId"
      ${whereClause}
      ORDER BY e.vector <=> $1::vector
      LIMIT $${limitIdx}`,
@@ -308,7 +319,7 @@ export async function semanticSearch(
 interface ExportedReviewChecklist {
   description: string;
   severity: string;
-  category: string;
+  category: string | null;
   languages: string[];
   filePatterns: string[];
   references: Array<{ url: string; description?: string | null }>;
@@ -317,7 +328,7 @@ interface ExportedReviewChecklist {
 
 export async function exportReviewChecklists(): Promise<ExportedReviewChecklist[]> {
   const checklists = await prisma.reviewChecklist.findMany({
-    include: { references: true },
+    include: { references: true, category: true },
     orderBy: { createdAt: 'asc' },
   });
 
@@ -342,7 +353,7 @@ export async function exportReviewChecklists(): Promise<ExportedReviewChecklist[
   return checklists.map((c) => ({
     description: c.description,
     severity: c.severity,
-    category: mapCategoryFromPrisma(c.category),
+    category: c.category?.name ?? null,
     languages: c.languages,
     filePatterns: c.filePatterns,
     references: c.references.map((r) => ({ url: r.url, description: r.description })),
@@ -387,10 +398,10 @@ export async function importReviewChecklists(
         data: {
           description: item.description,
           severity: item.severity as any,
-          category: mapCategoryToPrisma(item.category) as any,
+          category: categoryWrite(item.category),
           languages: item.languages ?? [],
           filePatterns: item.filePatterns ?? [],
-          createdById: userId,
+          createdBy: { connect: { id: userId } },
           references: item.references?.length
             ? {
                 create: item.references.map((ref) => ({

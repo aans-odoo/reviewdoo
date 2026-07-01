@@ -100,7 +100,7 @@ export interface RankedChecklistItem {
   id: string;
   description: string;
   severity: string;
-  category: string;
+  category: string | null;
   languages: string[];
   filePatterns: string[];
   referenceCount: number;

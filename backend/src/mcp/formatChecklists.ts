@@ -11,7 +11,7 @@ import type { MatchedChecklist } from './checklistMatcher.js';
 const SEVERITY_ORDER = ['critical', 'major', 'minor', 'suggestion'] as const;
 const KNOWN_SEVERITY_SET: ReadonlySet<string> = new Set(SEVERITY_ORDER);
 
-/** Renders the stored category enum (`error_handling`) in readable form. */
+/** Renders a stored category in readable form (legacy `_` becomes `-`). */
 function formatCategory(category: string): string {
   return category.replace(/_/g, '-');
 }
@@ -115,9 +115,11 @@ function appendSeverityGroup(
   lines.push(`### ${heading}`);
   lines.push('');
   for (const c of bucket) {
-    const tags = [`${formatCategory(c.category)}`];
+    const tags: string[] = [];
+    if (c.category && c.category.trim()) tags.push(formatCategory(c.category));
     if (c.isGeneral) tags.push('general');
-    lines.push(`- [ ] [${tags.join(', ')}] ${c.description}`);
+    const prefix = tags.length > 0 ? `[${tags.join(', ')}] ` : '';
+    lines.push(`- [ ] ${prefix}${c.description}`);
     for (const ref of c.references) {
       const label = ref.description?.trim() ? ref.description.trim() : ref.url;
       lines.push(`  - Reference: [${label}](${ref.url})`);
