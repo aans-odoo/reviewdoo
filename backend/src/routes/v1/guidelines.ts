@@ -2,6 +2,7 @@ import { Router } from 'express';
 import type { Request, Response, NextFunction } from 'express';
 import {
   listGuidelines,
+  getGuidelineById,
   createGuideline,
   updateGuideline,
   deleteGuideline,
@@ -15,6 +16,32 @@ import { validateBody } from '../../middleware/validation.js';
 
 const router = Router();
 
+// --- Public routes (no authentication required) ---
+// The single-guideline detail view is intentionally public so it can be shared
+// with anyone. Write actions below remain behind authMiddleware.
+//
+// `/export` is registered here (with its own auth) purely so it is matched
+// before the public `/:id` route and never treated as an id of "export".
+router.get('/export', authMiddleware, requireRole('admin'), async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const data = await exportGuidelines();
+    res.setHeader('Content-Disposition', 'attachment; filename="guidelines-export.json"');
+    res.json({ guidelines: data, exportedAt: new Date().toISOString(), version: 1 });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/:id', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const guideline = await getGuidelineById(req.params.id as string);
+    res.json({ guideline });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// --- Authenticated routes ---
 router.use(authMiddleware);
 
 function validateCreateGuidelineBody(body: unknown): string | null {
@@ -98,16 +125,6 @@ router.post('/semantic-search', validateBody(validateSemanticSearchBody), async 
     const { query, limit, tagId, excludeId } = req.body as { query: string; limit?: number; tagId?: string; excludeId?: string };
     const results = await semanticSearch(query, userId, { limit, tagId, excludeId });
     res.json({ results });
-  } catch (err) {
-    next(err);
-  }
-});
-
-router.get('/export', requireRole('admin'), async (req: Request, res: Response, next: NextFunction) => {
-  try {
-    const data = await exportGuidelines();
-    res.setHeader('Content-Disposition', 'attachment; filename="guidelines-export.json"');
-    res.json({ guidelines: data, exportedAt: new Date().toISOString(), version: 1 });
   } catch (err) {
     next(err);
   }

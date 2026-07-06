@@ -18,6 +18,32 @@ import { validateBody } from '../../middleware/validation.js';
 
 const router = Router();
 
+// --- Public routes (no authentication required) ---
+// The single-checklist detail view is intentionally public so it can be shared
+// with anyone. Write actions below remain behind authMiddleware.
+//
+// `/export` is registered here (with its own auth) purely so it is matched
+// before the public `/:id` route and never treated as an id of "export".
+router.get('/export', authMiddleware, requireRole('admin'), async (_req: Request, res: Response, next: NextFunction) => {
+  try {
+    const data = await exportReviewChecklists();
+    res.setHeader('Content-Disposition', 'attachment; filename="review-checklists-export.json"');
+    res.json({ reviewChecklists: data, exportedAt: new Date().toISOString(), version: 1 });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/:id', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const item = await getById(req.params.id as string);
+    res.json({ item });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// --- Authenticated routes ---
 router.use(authMiddleware);
 
 function validateCreateBody(body: unknown): string | null {
@@ -95,16 +121,6 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
   }
 });
 
-router.get('/export', requireRole('admin'), async (_req: Request, res: Response, next: NextFunction) => {
-  try {
-    const data = await exportReviewChecklists();
-    res.setHeader('Content-Disposition', 'attachment; filename="review-checklists-export.json"');
-    res.json({ reviewChecklists: data, exportedAt: new Date().toISOString(), version: 1 });
-  } catch (err) {
-    next(err);
-  }
-});
-
 router.post('/import', requireRole('admin'), async (req: Request, res: Response, next: NextFunction) => {
   try {
     const userId = req.user!.id;
@@ -159,15 +175,6 @@ router.post('/import', requireRole('admin'), async (req: Request, res: Response,
     );
 
     res.json(result);
-  } catch (err) {
-    next(err);
-  }
-});
-
-router.get('/:id', async (req: Request, res: Response, next: NextFunction) => {
-  try {
-    const item = await getById(req.params.id as string);
-    res.json({ item });
   } catch (err) {
     next(err);
   }

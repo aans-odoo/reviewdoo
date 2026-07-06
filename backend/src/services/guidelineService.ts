@@ -80,6 +80,19 @@ export async function listGuidelines(tagId?: string, search?: string) {
   });
 }
 
+export async function getGuidelineById(id: string) {
+  const guideline = await prisma.guideline.findUnique({
+    where: { id },
+    include: guidelineInclude,
+  });
+
+  if (!guideline) {
+    throw new NotFoundError('Guideline not found');
+  }
+
+  return guideline;
+}
+
 export async function createGuideline(input: CreateGuidelineInput, userId: string) {
   if (input.tagIds && input.tagIds.length > 0) {
     await validateTagIdsExist(input.tagIds);
