@@ -11,12 +11,13 @@ const prisma = new PrismaClient();
 const tokenBlacklist = new Set<string>();
 const RESET_TOKEN_EXPIRY_HOURS = 1;
 
-function toUserInfo(user: { id: string; email: string; name: string; role: string }): UserInfo {
+function toUserInfo(user: { id: string; email: string; name: string; role: string; avatarUrl: string }): UserInfo {
   return {
     id: user.id,
     email: user.email,
     name: user.name,
     role: user.role as UserInfo['role'],
+    avatarUrl: user.avatarUrl,
   };
 }
 
@@ -131,6 +132,22 @@ export async function verifyToken(token: string): Promise<UserInfo> {
 }
 
 export { tokenBlacklist as _tokenBlacklistForTesting };
+
+export async function updateProfile(
+  userId: string,
+  updates: { name?: string; avatarUrl?: string }
+): Promise<UserInfo> {
+  const data: Record<string, string> = {};
+  if (updates.name !== undefined) data.name = updates.name;
+  if (updates.avatarUrl !== undefined) data.avatarUrl = updates.avatarUrl;
+
+  const updated = await prisma.user.update({
+    where: { id: userId },
+    data,
+  });
+
+  return toUserInfo(updated);
+}
 
 export async function requestPasswordReset(userId: string): Promise<void> {
   const user = await prisma.user.findUnique({ where: { id: userId } });

@@ -42,6 +42,7 @@ export interface UserInfo {
   email: string;
   name: string;
   role: "admin" | "member";
+  avatarUrl: string;
 }
 
 export interface CreateUserInput {
@@ -55,6 +56,7 @@ export interface UpdateUserInput {
   name?: string;
   role?: "admin" | "member";
   isActive?: boolean;
+  avatarUrl?: string;
 }
 
 export interface SmtpConfigInput {

@@ -34,8 +34,11 @@ function validateUpdateUserBody(body: unknown): string | null {
   if (b.isActive !== undefined && typeof b.isActive !== 'boolean') {
     return 'isActive must be a boolean';
   }
-  if (b.email === undefined && b.name === undefined && b.role === undefined && b.isActive === undefined) {
-    return 'At least one of email, name, role, or isActive must be provided';
+  if (b.avatarUrl !== undefined && typeof b.avatarUrl !== 'string') {
+    return 'avatarUrl must be a string';
+  }
+  if (b.email === undefined && b.name === undefined && b.role === undefined && b.isActive === undefined && b.avatarUrl === undefined) {
+    return 'At least one of email, name, role, isActive, or avatarUrl must be provided';
   }
   return null;
 }

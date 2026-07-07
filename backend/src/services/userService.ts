@@ -96,6 +96,9 @@ export async function updateUser(userId: string, updates: UpdateUserInput) {
   if (updates.isActive !== undefined) {
     data.isActive = updates.isActive;
   }
+  if (updates.avatarUrl !== undefined) {
+    data.avatarUrl = updates.avatarUrl;
+  }
 
   return prisma.user.update({
     where: { id: userId },

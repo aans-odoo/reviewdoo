@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import type { Request, Response, NextFunction } from 'express';
-import { login, logout, setupAccount, resetPassword, validateInviteToken, requestPasswordResetByEmail } from '../../services/authService.js';
+import { login, logout, setupAccount, resetPassword, validateInviteToken, requestPasswordResetByEmail, updateProfile } from '../../services/authService.js';
 import { authMiddleware } from '../../middleware/auth.js';
 import { validateBody } from '../../middleware/validation.js';
 import type { LoginRequest, AccountSetupRequest, PasswordResetRequest } from '../../types/api.js';
@@ -75,6 +75,16 @@ router.post('/setup', validateBody(validateSetupBody), async (req: Request, res:
 router.get('/me', authMiddleware, async (req: Request, res: Response, next: NextFunction) => {
   try {
     res.json({ user: req.user });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch('/profile', authMiddleware, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { name, avatarUrl } = req.body as { name?: string; avatarUrl?: string };
+    const user = await updateProfile(req.user!.id, { name, avatarUrl });
+    res.json({ user });
   } catch (err) {
     next(err);
   }

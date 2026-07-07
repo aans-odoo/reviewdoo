@@ -20,6 +20,7 @@ model User {
   name                String
   role                UserRole  @default(member)
   passwordHash        String?
+  avatarUrl           String   @default("https://mir-s3-cdn-cf.behance.net/project_modules/1400/026607138645739.622119b67e5e8.png")
   isActive            Boolean   @default(false)
   inviteToken         String?   @unique
   inviteExpiresAt     DateTime?
