@@ -40,7 +40,9 @@ and practical.
 
 Work through the steps in order. Do not skip the scope question in step 1.
 
-## 1. Ask the developer what to check
+## 1. Ask the developer what to check (two-step)
+
+### Step 1a — Review scope
 Present an **interactive selection** (use your IDE's picker/options UI) asking
 which changes to review. Offer these options:
 
@@ -52,10 +54,26 @@ which changes to review. Offer these options:
 5. **Changes vs a base branch** — everything that would land in the PR (ask for
    the base branch, default \`main\`).
 
-Wait for the developer's choice before continuing.
+Wait for the developer's response before continuing to step 1b.
+
+### Step 1b — Which repository/repositories
+The workspace is a multi-repo structure (e.g. community, enterprise,
+design-theme, upgrade, etc.). After the developer answers step 1a, ask them
+**which repository (or repositories)** the review should target. Present the
+question clearly, for example:
+
+> Which repo(s) should I check? (e.g. community, enterprise, design-theme,
+> upgrade — you can pick one or several)
+
+Wait for the developer's response before continuing. Then run git commands
+**only inside the selected repo folder(s)**. Do not guess or default to a repo
+the developer did not choose.
 
 ## 2. Collect the diff and the list of changed files
-Based on the choice, run the matching git command:
+Run the matching git command **inside each repository folder the developer
+selected in step 1b**. Use the \`cwd\` parameter (or \`cd\` into the repo) so the
+commands execute in the correct repo root. If multiple repos were selected,
+collect diffs from each one separately.
 
 - Latest commit: \`git show HEAD\`
 - Specific commit \`<sha>\`: \`git show <sha>\`
