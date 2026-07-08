@@ -7,8 +7,8 @@ const prisma = new PrismaClient();
 const CHECKLIST_INCLUDE = {
   category: true,
   references: true,
-  createdBy: { select: { id: true, name: true, email: true } },
-  updatedBy: { select: { id: true, name: true, email: true } },
+  createdBy: { select: { id: true, name: true, email: true, avatarUrl: true } },
+  updatedBy: { select: { id: true, name: true, email: true, avatarUrl: true } },
 } satisfies Prisma.ReviewChecklistInclude;
 
 /**
@@ -199,6 +199,8 @@ export async function list(params: ListParams) {
       include: {
         category: true,
         _count: { select: { references: true } },
+        createdBy: { select: { id: true, name: true, email: true, avatarUrl: true } },
+        updatedBy: { select: { id: true, name: true, email: true, avatarUrl: true } },
       },
     }),
     prisma.reviewChecklist.count({ where }),
@@ -213,6 +215,8 @@ export async function list(params: ListParams) {
       languages: item.languages,
       filePatterns: item.filePatterns,
       referenceCount: item._count.references,
+      createdBy: item.createdBy,
+      updatedBy: item.updatedBy,
       createdAt: item.createdAt,
       updatedAt: item.updatedAt,
     })),

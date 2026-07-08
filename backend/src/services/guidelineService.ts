@@ -24,8 +24,8 @@ interface SemanticSearchParams {
 
 const guidelineInclude = {
   tags: true,
-  createdBy: { select: { id: true, name: true, email: true } },
-  updatedBy: { select: { id: true, name: true, email: true } },
+  createdBy: { select: { id: true, name: true, email: true, avatarUrl: true } },
+  updatedBy: { select: { id: true, name: true, email: true, avatarUrl: true } },
 };
 
 async function validateTagName(name: string): Promise<void> {
