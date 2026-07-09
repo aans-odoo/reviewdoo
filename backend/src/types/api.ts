@@ -49,6 +49,7 @@ export interface CreateUserInput {
   email: string;
   name: string;
   role: "admin" | "member";
+  avatarUrl?: string;
 }
 
 export interface UpdateUserInput {

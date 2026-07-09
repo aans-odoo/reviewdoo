@@ -40,6 +40,7 @@ export async function createUser(input: CreateUserInput, createdByUserId: string
       isActive: false,
       inviteToken,
       inviteExpiresAt,
+      ...(input.avatarUrl ? { avatarUrl: input.avatarUrl } : {}),
     },
   });
 

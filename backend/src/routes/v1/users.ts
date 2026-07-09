@@ -16,6 +16,7 @@ function validateCreateUserBody(body: unknown): string | null {
   if (!b || typeof b.email !== 'string' || !b.email.trim()) return 'email is required';
   if (typeof b.name !== 'string' || !b.name.trim()) return 'name is required';
   if (b.role !== 'admin' && b.role !== 'member') return 'role must be "admin" or "member"';
+  if (b.avatarUrl !== undefined && typeof b.avatarUrl !== 'string') return 'avatarUrl must be a string';
   return null;
 }
 
