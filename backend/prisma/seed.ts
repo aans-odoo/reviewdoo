@@ -66,29 +66,6 @@ async function main() {
 
   console.log('  ✓ Created 3 users (1 admin, 2 members)');
 
-  // --- Tags (replacing guideline sets) ---
-  console.log('Creating tags...');
-
-  await prisma.tag.upsert({
-    where: { name: 'CSS' },
-    update: {},
-    create: { name: 'CSS' },
-  });
-
-  await prisma.tag.upsert({
-    where: { name: 'JavaScript' },
-    update: {},
-    create: { name: 'JavaScript' },
-  });
-
-  await prisma.tag.upsert({
-    where: { name: 'Python' },
-    update: {},
-    create: { name: 'Python' },
-  });
-
-  console.log('  ✓ Created 3 tags (CSS, JavaScript, Python)');
-
   // --- Categories (admin-managed review checklist categories) ---
   console.log('Creating categories...');
 

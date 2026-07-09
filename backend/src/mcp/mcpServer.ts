@@ -2,22 +2,10 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import {
-  ListTagsInputSchema,
-  makeListTagsHandler,
-} from './listTagsTool.js';
-import {
-  GetByTagsInputSchema,
-  makeGetByTagsHandler,
-} from './getByTagsTool.js';
-import {
   GetChecklistsInputSchema,
   makeGetChecklistsHandler,
 } from './getChecklistsTool.js';
 import { InitInputSchema, makeInitHandler } from './initTool.js';
-import {
-  findGuidelinesByTagNames,
-  listTagsWithCounts,
-} from '../services/tagGuidelineService.js';
 import { findChecklistsForFiles } from '../services/checklistMatchService.js';
 
 /**
@@ -29,7 +17,7 @@ import { findChecklistsForFiles } from '../services/checklistMatchService.js';
  * surfaces (or hides) server-level instructions.
  */
 const SERVER_INSTRUCTIONS =
-  'Reviewdoo is a team knowledge base for code review. It captures team coding guidelines and review checklists distilled from past PR feedback, and exposes them via MCP so a developer can self-check their changes against the team\'s actual standards before opening a pull request. Call the `init` tool to start a guided pre-submit self-check.';
+  'Reviewdoo is a team knowledge base for code review. It captures the team\'s review checklists distilled from past PR feedback, and exposes them via MCP so a developer can self-check their changes against the team\'s actual standards before opening a pull request. Call the `init` tool to start a guided pre-submit self-check.';
 
 /**
  * Reads the backend's `package.json` version at runtime.
@@ -60,8 +48,8 @@ function readBackendVersion(): string {
 }
 
 /**
- * Constructs a configured {@link McpServer} with both Reviewdoo MCP tools
- * registered and wired to the live tag-based retrieval service.
+ * Constructs a configured {@link McpServer} with the Reviewdoo MCP tools
+ * registered and wired to the live checklist retrieval service.
  *
  * The server itself is transport-agnostic — the route layer is responsible
  * for binding it to a `StreamableHTTPServerTransport` per request. The
@@ -81,7 +69,7 @@ export function buildMcpServer(): McpServer {
     {
       title: 'Start Reviewdoo Self-Check',
       description:
-        'Entry point for a pre-submit self-check (run this first, e.g. `@reviewdoo init`). Takes no arguments. Returns step-by-step instructions that walk you through asking the developer which changes to review, collecting the diff, then pulling the relevant team guidelines and review checklists so they can fix issues before opening a PR.',
+        'Entry point for a pre-submit self-check (run this first, e.g. `@reviewdoo init`). Takes no arguments. Returns step-by-step instructions that walk you through asking the developer which changes to review, collecting the diff, then pulling the relevant team review checklists so they can fix issues before opening a PR.',
       inputSchema: InitInputSchema.shape,
       annotations: { readOnlyHint: true, idempotentHint: true },
     },
@@ -89,41 +77,11 @@ export function buildMcpServer(): McpServer {
   );
 
   server.registerTool(
-    'list_guideline_tags',
-    {
-      title: 'List Guideline Tags',
-      description:
-        'Returns every tag this Reviewdoo instance has, with the number of guidelines per tag. Call this first when reviewing code so you know which tag names are valid to pass to `get_guidelines_by_tags`. The synthetic name `__untagged__` represents guidelines with no tags.',
-      inputSchema: ListTagsInputSchema.shape,
-      annotations: { readOnlyHint: true, idempotentHint: true },
-    },
-    makeListTagsHandler({
-      listTags: listTagsWithCounts,
-      logger: console,
-    })
-  );
-
-  server.registerTool(
-    'get_guidelines_by_tags',
-    {
-      title: 'Get Guidelines By Tags',
-      description:
-        'Returns the guidelines associated with the requested tag names (logical OR — a guideline matching any tag is included). Call `list_guideline_tags` first to discover valid tag names. Example input: { "tags": ["javascript", "general"] }. Pass `__untagged__` to retrieve guidelines that have no tags. Tags that do not exist are reported back so you can correct your input.',
-      inputSchema: GetByTagsInputSchema.shape,
-      annotations: { readOnlyHint: true, idempotentHint: true },
-    },
-    makeGetByTagsHandler({
-      findGuidelinesByTagNames,
-      logger: console,
-    })
-  );
-
-  server.registerTool(
     'get_review_checklists',
     {
       title: 'Get Review Checklists',
       description:
-        'Returns the review checklist items relevant to a set of changed files (matched by file pattern and language), ranked most-relevant first (diff-specific before general, higher severity first) and capped at 50 by default. Pass the changed file paths as `{ "files": ["src/app.ts", ...] }`; optionally add `languages` when the language is not obvious from the extension, or `limit` to change the cap. Call this after fetching guidelines, using the changed-file list from the diff.',
+        'Returns the review checklist items relevant to a set of changed files (matched by file pattern and language), ranked most-relevant first (diff-specific before general, higher severity first) and capped at 50 by default. Pass the changed file paths as `{ "files": ["src/app.ts", ...] }`; optionally add `languages` when the language is not obvious from the extension, or `limit` to change the cap. Call this using the changed-file list from the diff.',
       inputSchema: GetChecklistsInputSchema.shape,
       annotations: { readOnlyHint: true, idempotentHint: true },
     },

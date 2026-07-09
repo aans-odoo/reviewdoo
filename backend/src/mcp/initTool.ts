@@ -21,7 +21,7 @@ export const InitInputSchema = z.object({});
  *     IDE provides),
  *   - gives the exact git command for each scope so the agent can produce the
  *     diff and the list of changed files without guessing,
- *   - chains the existing guideline tools and the new checklist tool, and
+ *   - chains the checklist tool, and
  *   - frames the whole thing as a self-check the developer runs *before*
  *     opening a PR — not an authoritative AI review, and
  *   - constrains the reporting step with strict anti-hallucination rules so the
@@ -32,8 +32,8 @@ export const InitInputSchema = z.object({});
  */
 const INIT_WORKFLOW = `# Reviewdoo pre-submit self-check
 
-You are helping a developer check their own changes against the team's coding
-guidelines and review checklists **before** they open a pull request. This is a
+You are helping a developer check their own changes against the team's review
+checklists **before** they open a pull request. This is a
 self-check to catch issues the team has flagged before — it is not an
 authoritative AI code review, and it does not replace human review. Be concise
 and practical.
@@ -84,20 +84,13 @@ collect diffs from each one separately.
 Also capture the changed file paths (e.g. \`git diff --name-only <range>\`). You
 need this exact list of paths for step 4.
 
-## 3. Fetch the relevant guidelines
-1. Call \`list_guideline_tags\` (no arguments) to see the available tags.
-2. Map the changed files to tag names (by extension and project area). Always
-   include a \`general\` tag if it exists. Skip tags that don't exist; never
-   invent tag names.
-3. Call \`get_guidelines_by_tags\` with \`{ "tags": [<chosen tag names>] }\`.
-
-## 4. Fetch the relevant checklists
+## 3. Fetch the relevant checklists
 Call \`get_review_checklists\` with the changed file paths from step 2:
 \`{ "files": [<changed file paths>] }\`. This returns only the checklist items
 that apply to those files — verify each against the diff.
 
-## 5. Review the diff against the rules
-Before writing anything, evaluate the diff against every guideline and checklist
+## 4. Review the diff against the rules
+Before writing anything, evaluate the diff against every checklist
 item you fetched. Follow these rules strictly to keep the output clean and
 trustworthy:
 
@@ -122,19 +115,19 @@ trustworthy:
 - Do not speculate about intent, runtime behavior, or files you did not read.
 
 **Every finding must be actionable.**
-- Each finding maps to exactly one specific guideline or checklist item.
-- Do not invent rules that were not in the fetched guidelines or checklists.
+- Each finding maps to exactly one specific checklist item.
+- Do not invent rules that were not in the fetched checklists.
 - Skip vague "consider whether..." notes unless a checklist item explicitly
   calls for that judgment.
 
-## 6. Report findings
-Output only the confirmed violations from step 5, grouped by severity
+## 5. Report findings
+Output only the confirmed violations from step 4, grouped by severity
 (critical, then major, minor, suggestion). Omit any severity group that has no
 findings. For each finding include:
 
 - The file and exact line number/range (or "commit message" for message-level
   findings).
-- The specific guideline or checklist item it violates, quoted verbatim.
+- The specific checklist item it violates, quoted verbatim.
 - A concrete suggested fix (show the corrected code/text where practical).
 
 Do not include a per-item pass/fail walkthrough, a character-count play-by-play,

@@ -89,7 +89,6 @@ export interface RetrievalRequest {
 
 export interface RetrievalResponse {
   reviewChecklists: RankedChecklistItem[];
-  guidelines: RankedGuideline[];
   metadata: {
     totalCandidates: number;
     returnedCount: number;
@@ -106,14 +105,6 @@ export interface RankedChecklistItem {
   languages: string[];
   filePatterns: string[];
   referenceCount: number;
-  similarityScore: number;
-}
-
-export interface RankedGuideline {
-  id: string;
-  content: string;
-  severity: string;
-  tags: string[];
   similarityScore: number;
 }
 

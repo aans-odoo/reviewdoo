@@ -20,7 +20,7 @@ model User {
   name                String
   role                UserRole  @default(member)
   passwordHash        String?
-  avatarUrl           String   @default("https://mir-s3-cdn-cf.behance.net/project_modules/1400/026607138645739.622119b67e5e8.png")
+  avatarUrl           String    @default("https://mir-s3-cdn-cf.behance.net/project_modules/1400/026607138645739.622119b67e5e8.png")
   isActive            Boolean   @default(false)
   inviteToken         String?   @unique
   inviteExpiresAt     DateTime?
@@ -32,8 +32,6 @@ model User {
   aiModelConfigs          AIModelConfig[]
   createdReviewChecklists ReviewChecklist[] @relation("ReviewChecklistCreatedBy")
   updatedReviewChecklists ReviewChecklist[] @relation("ReviewChecklistUpdatedBy")
-  createdGuidelines       Guideline[]       @relation("GuidelineCreatedBy")
-  updatedGuidelines       Guideline[]       @relation("GuidelineUpdatedBy")
 
   @@index([email])
   @@index([inviteToken])
@@ -53,25 +51,21 @@ model SmtpConfig {
 }
 
 model ReviewChecklist {
-  id            String                    @id @default(uuid())
-  description   String
-  severity      Severity
-  categoryId    String?
-  category      Category?                 @relation(fields: [categoryId], references: [id], onDelete: SetNull)
-  languages     String[]
-  filePatterns  String[]
-  upvoteCount   Int                       @default(0)
-  downvoteCount Int                       @default(0)
-  repositoryId  String?
-  teamId        String?
-  createdById   String?
-  createdBy     User?                     @relation("ReviewChecklistCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
-  updatedById   String?
-  updatedBy     User?                     @relation("ReviewChecklistUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
-  createdAt     DateTime                  @default(now())
-  updatedAt     DateTime                  @updatedAt
-  references    Reference[]
-  embedding     ReviewChecklistEmbedding?
+  id           String                    @id @default(uuid())
+  description  String
+  severity     Severity
+  categoryId   String?
+  category     Category?                 @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  languages    String[]
+  filePatterns String[]
+  createdById  String?
+  createdBy    User?                     @relation("ReviewChecklistCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedById  String?
+  updatedBy    User?                     @relation("ReviewChecklistUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  createdAt    DateTime                  @default(now())
+  updatedAt    DateTime                  @updatedAt
+  references   Reference[]
+  embedding    ReviewChecklistEmbedding?
 
   @@index([severity])
   @@index([categoryId])
@@ -89,30 +83,6 @@ model Reference {
   createdAt         DateTime        @default(now())
 
   @@index([reviewChecklistId])
-}
-
-model Tag {
-  id         String      @id @default(uuid())
-  name       String      @unique
-  createdAt  DateTime    @default(now())
-  guidelines Guideline[]
-}
-
-model Guideline {
-  id          String              @id @default(uuid())
-  content     String
-  severity    Severity
-  tags        Tag[]
-  createdById String?
-  createdBy   User?               @relation("GuidelineCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
-  updatedById String?
-  updatedBy   User?               @relation("GuidelineUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
-  createdAt   DateTime            @default(now())
-  updatedAt   DateTime            @updatedAt
-  embedding   GuidelineEmbedding?
-
-  @@index([severity])
-  @@index([createdById])
 }
 
 model AIModelConfig {
@@ -140,16 +110,6 @@ model ReviewChecklistEmbedding {
   createdAt         DateTime              @default(now())
 
   @@index([reviewChecklistId])
-}
-
-model GuidelineEmbedding {
-  id          String                @id @default(uuid())
-  vector      Unsupported("vector")
-  guidelineId String                @unique
-  guideline   Guideline             @relation(fields: [guidelineId], references: [id], onDelete: Cascade)
-  createdAt   DateTime              @default(now())
-
-  @@index([guidelineId])
 }
 
 enum Severity {
