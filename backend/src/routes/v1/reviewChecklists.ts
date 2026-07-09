@@ -202,6 +202,14 @@ router.put('/:id', validateBody(validateUpdateBody), async (req: Request, res: R
 
 router.delete('/:id', async (req: Request, res: Response, next: NextFunction) => {
   try {
+    const item = await getById(req.params.id as string);
+    const user = req.user!;
+
+    if (user.role !== 'admin' && item.createdById !== user.id) {
+      res.status(403).json({ error: { message: 'Only admins or the creator can delete a guideline' } });
+      return;
+    }
+
     await deleteItem(req.params.id as string);
     res.json({ message: 'Review checklist deleted successfully' });
   } catch (err) {
