@@ -54,6 +54,7 @@ model ReviewChecklist {
   id           String                    @id @default(uuid())
   description  String
   severity     Severity
+  scope        ChecklistScope            @default(code)
   categoryId   String?
   category     Category?                 @relation(fields: [categoryId], references: [id], onDelete: SetNull)
   languages    String[]
@@ -68,6 +69,7 @@ model ReviewChecklist {
   embedding    ReviewChecklistEmbedding?
 
   @@index([severity])
+  @@index([scope])
   @@index([categoryId])
   @@index([languages])
   @@index([createdById])
@@ -117,6 +119,21 @@ enum Severity {
   major
   minor
   suggestion
+}
+
+/// Where a checklist item applies.
+///   - `code`           — matched to a diff by `languages`/`filePatterns`.
+///   - `comment`        — rules about code comments/docstrings; also matched by
+///                        `languages`/`filePatterns` (comment conventions are
+///                        language-specific), applying broadly when unset.
+///   - `commit_message` — rules about the commit title/body; file-independent,
+///                        always surfaces.
+///   - `general`        — broad rules; file-independent, always surfaces.
+enum ChecklistScope {
+  code
+  commit_message
+  comment
+  general
 }
 
 model Category {

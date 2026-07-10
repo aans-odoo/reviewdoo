@@ -35,6 +35,7 @@ function serialize<T extends { category?: { name: string } | null }>(item: T) {
 interface CreateReviewChecklistInput {
   description: string;
   severity: string;
+  scope: string;
   category?: string | null;
   languages: string[];
   filePatterns: string[];
@@ -44,6 +45,7 @@ interface CreateReviewChecklistInput {
 interface UpdateReviewChecklistInput {
   description?: string;
   severity?: string;
+  scope?: string;
   category?: string | null;
   languages?: string[];
   filePatterns?: string[];
@@ -73,6 +75,7 @@ export async function create(input: CreateReviewChecklistInput, userId: string) 
     data: {
       description: input.description,
       severity: input.severity as any,
+      scope: input.scope as any,
       category: categoryWrite(input.category),
       languages: input.languages,
       filePatterns: input.filePatterns,
@@ -109,6 +112,7 @@ export async function update(id: string, input: UpdateReviewChecklistInput, user
 
   if (input.description !== undefined) data.description = input.description;
   if (input.severity !== undefined) data.severity = input.severity as any;
+  if (input.scope !== undefined) data.scope = input.scope as any;
   if (input.category !== undefined) {
     data.category = categoryWrite(input.category) ?? { disconnect: true };
   }
@@ -211,6 +215,7 @@ export async function list(params: ListParams) {
       id: item.id,
       description: item.description,
       severity: item.severity,
+      scope: item.scope,
       category: item.category?.name ?? null,
       languages: item.languages,
       filePatterns: item.filePatterns,
@@ -323,6 +328,7 @@ export async function semanticSearch(
 interface ExportedReviewChecklist {
   description: string;
   severity: string;
+  scope?: string;
   category: string | null;
   languages: string[];
   filePatterns: string[];
@@ -357,6 +363,7 @@ export async function exportReviewChecklists(): Promise<ExportedReviewChecklist[
   return checklists.map((c) => ({
     description: c.description,
     severity: c.severity,
+    scope: c.scope,
     category: c.category?.name ?? null,
     languages: c.languages,
     filePatterns: c.filePatterns,
@@ -402,6 +409,7 @@ export async function importReviewChecklists(
         data: {
           description: item.description,
           severity: item.severity as any,
+          scope: (item.scope ?? 'code') as any,
           category: categoryWrite(item.category),
           languages: item.languages ?? [],
           filePatterns: item.filePatterns ?? [],

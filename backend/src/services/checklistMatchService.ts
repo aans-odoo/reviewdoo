@@ -65,6 +65,7 @@ export async function findChecklistsForFiles(
     description: row.description,
     severity: String(row.severity),
     category: row.category?.name ?? '',
+    scope: row.scope,
     languages: row.languages,
     filePatterns: row.filePatterns,
     references: row.references,

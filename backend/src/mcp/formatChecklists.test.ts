@@ -9,6 +9,7 @@ function matched(
     description: `desc-${partial.id}`,
     severity: 'minor',
     category: 'other',
+    scope: 'code',
     languages: [],
     filePatterns: [],
     references: [],
@@ -51,6 +52,18 @@ describe('formatChecklistsAsMarkdown', () => {
     expect(md).toContain('desc-c0');
     expect(md).toContain('desc-c2');
     expect(md).not.toContain('desc-c3');
+  });
+
+  it('labels non-code scopes so the caller knows the review context', () => {
+    const md = formatChecklistsAsMarkdown(
+      [
+        matched({ id: 'a', severity: 'major', scope: 'commit_message', isGeneral: true, matchReason: 'general', category: '' }),
+        matched({ id: 'b', severity: 'minor', scope: 'comment', isGeneral: true, matchReason: 'general', category: '' }),
+      ],
+      ['src/app.ts']
+    );
+    expect(md).toContain('[commit-message]');
+    expect(md).toContain('[comment]');
   });
 
   it('does not add a truncation note when within the limit', () => {

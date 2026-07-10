@@ -117,7 +117,16 @@ function appendSeverityGroup(
   for (const c of bucket) {
     const tags: string[] = [];
     if (c.category && c.category.trim()) tags.push(formatCategory(c.category));
-    if (c.isGeneral) tags.push('general');
+    // Surface the review context so the caller knows *what* to check against:
+    // the commit message, a code comment, or (for broad rules) that it applies
+    // generally rather than to a specific file.
+    if (c.scope === 'commit_message') {
+      tags.push('commit-message');
+    } else if (c.scope === 'comment') {
+      tags.push('comment');
+    } else if (c.scope === 'general' || c.isGeneral) {
+      tags.push('general');
+    }
     const prefix = tags.length > 0 ? `[${tags.join(', ')}] ` : '';
     lines.push(`- [ ] ${prefix}${c.description}`);
     for (const ref of c.references) {

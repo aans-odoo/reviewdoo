@@ -46,15 +46,23 @@ router.get('/:id', async (req: Request, res: Response, next: NextFunction) => {
 // --- Authenticated routes ---
 router.use(authMiddleware);
 
+const VALID_SCOPES = ['code', 'commit_message', 'comment', 'general'];
+
 function validateCreateBody(body: unknown): string | null {
   const b = body as Record<string, unknown>;
   if (!b) return 'Request body is required';
   if (typeof b.description !== 'string' || !b.description.trim()) return 'description is required';
   if (typeof b.severity !== 'string' || !b.severity.trim()) return 'severity is required';
+  if (b.scope !== undefined && (typeof b.scope !== 'string' || !VALID_SCOPES.includes(b.scope)))
+    return `scope must be one of: ${VALID_SCOPES.join(', ')}`;
   if (b.category !== undefined && b.category !== null && typeof b.category !== 'string')
     return 'category must be a string';
   if (!Array.isArray(b.languages)) return 'languages must be an array';
   if (!Array.isArray(b.filePatterns)) return 'filePatterns must be an array';
+  // `code` checklists are matched by language, so a language is mandatory.
+  // (scope defaults to `code` when omitted.)
+  if ((b.scope ?? 'code') === 'code' && (b.languages as unknown[]).length === 0)
+    return 'at least one language is required for code checklists';
   if (b.references !== undefined) {
     if (!Array.isArray(b.references)) return 'references must be an array';
     for (const ref of b.references as unknown[]) {
@@ -71,6 +79,7 @@ function validateUpdateBody(body: unknown): string | null {
   const hasField =
     b.description !== undefined ||
     b.severity !== undefined ||
+    b.scope !== undefined ||
     b.category !== undefined ||
     b.languages !== undefined ||
     b.filePatterns !== undefined;
@@ -79,6 +88,12 @@ function validateUpdateBody(body: unknown): string | null {
     return 'description must be a non-empty string';
   if (b.severity !== undefined && (typeof b.severity !== 'string' || !b.severity.trim()))
     return 'severity must be a non-empty string';
+  if (b.scope !== undefined && (typeof b.scope !== 'string' || !VALID_SCOPES.includes(b.scope)))
+    return `scope must be one of: ${VALID_SCOPES.join(', ')}`;
+  // If this update makes the checklist a `code` item and clears its languages,
+  // reject it — code checklists must keep at least one language.
+  if (b.scope === 'code' && Array.isArray(b.languages) && b.languages.length === 0)
+    return 'at least one language is required for code checklists';
   if (b.category !== undefined && b.category !== null && typeof b.category !== 'string')
     return 'category must be a string';
   if (b.languages !== undefined && !Array.isArray(b.languages))
