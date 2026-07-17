@@ -8,7 +8,7 @@ export interface JwtPayload {
   role: string;
 }
 
-const TOKEN_EXPIRATION = '24h';
+const TOKEN_EXPIRATION = '7d';
 
 export function signToken(payload: JwtPayload): string {
   return jwt.sign(payload, getConfig().jwtSecret, { expiresIn: TOKEN_EXPIRATION });
