@@ -7,6 +7,7 @@ import reviewChecklistRoutes from './v1/reviewChecklists.js';
 import categoryRoutes from './v1/categories.js';
 import retrievalRoutes from './v1/retrieval.js';
 import mcpClientRoutes from './v1/mcpClients.js';
+import appSettingsRoutes from './v1/appSettings.js';
 
 const router = Router();
 
@@ -18,5 +19,6 @@ router.use('/review-checklists', reviewChecklistRoutes);
 router.use('/categories', categoryRoutes);
 router.use('/retrieval', retrievalRoutes);
 router.use('/mcp-clients', mcpClientRoutes);
+router.use('/app-settings', appSettingsRoutes);
 
 export default router;

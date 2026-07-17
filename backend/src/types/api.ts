@@ -79,6 +79,20 @@ export interface SmtpConfigResponse {
   fromName: string;
 }
 
+export interface AppSettingsInput {
+  teamName?: string;
+  teamLogoUrl?: string;
+  initPrompt?: string;
+}
+
+export interface AppSettingsResponse {
+  id: string;
+  teamName: string;
+  teamLogoUrl: string;
+  initPrompt: string;
+  updatedAt: string;
+}
+
 export interface RetrievalRequest {
   diff: string;
   files: string[];

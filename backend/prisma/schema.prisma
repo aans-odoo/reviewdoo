@@ -50,6 +50,19 @@ model SmtpConfig {
   updatedAt         DateTime @updatedAt
 }
 
+/// Single-row table holding app-wide settings that admins can edit at
+/// runtime without code changes (e.g. the header logo and the MCP init
+/// prompt). Treated as a singleton — the service always reads/writes the
+/// first row and creates a default one if none exists.
+model AppSettings {
+  id          String   @id @default(uuid())
+  teamName    String   @default("Odoo")
+  teamLogoUrl String   @default("https://img.utdstc.com/icon/b91/094/b910942e0f76facc665995a68f2c2d9922cda4405b35b24a2fda20bbd1945882:600")
+  initPrompt  String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
 model ReviewChecklist {
   id           String                    @id @default(uuid())
   description  String

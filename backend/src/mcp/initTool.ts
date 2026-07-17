@@ -29,6 +29,9 @@ export const InitInputSchema = z.object({});
  *     instead of waffling, self-contradicting, or listing rules that passed.
  *
  * Kept as a module constant so it's deterministic and trivially testable.
+ * Exported as {@link DEFAULT_INIT_PROMPT} so it can be used both as the seed
+ * value for the editable `AppSettings.initPrompt` field and as the fallback
+ * when no custom prompt has been configured.
  */
 const INIT_WORKFLOW = `# Reviewdoo pre-submit self-check
 
@@ -138,13 +141,37 @@ If there are no confirmed violations, say so in one sentence: the developer is
 clear to submit. Do not pad the response with rules that passed.`;
 
 /**
- * Builds the handler for the `init` MCP tool. The handler is pure: it always
- * returns the same workflow instructions, so there is no error path to guard.
+ * The built-in workflow instructions. Used to seed the editable
+ * `AppSettings.initPrompt` field and as the fallback when no custom prompt is
+ * configured (or when loading the custom prompt fails).
  */
-export function makeInitHandler() {
+export const DEFAULT_INIT_PROMPT = INIT_WORKFLOW;
+
+/**
+ * Builds the handler for the `init` MCP tool.
+ *
+ * The prompt text is now admin-editable at runtime, so the handler resolves it
+ * lazily via the injected {@link loadPrompt} loader on every call. This keeps
+ * the tool live — an admin editing the prompt in the web app is reflected on
+ * the next `init` invocation without a restart or code change. The loader is
+ * expected to fall back to {@link DEFAULT_INIT_PROMPT} on any error, but the
+ * handler guards against a falsy result as a final safety net.
+ */
+export function makeInitHandler(
+  loadPrompt: () => Promise<string> = async () => INIT_WORKFLOW,
+) {
   return async (): Promise<CallToolResult> => {
+    let text = INIT_WORKFLOW;
+    try {
+      const loaded = await loadPrompt();
+      if (loaded && loaded.trim()) {
+        text = loaded;
+      }
+    } catch {
+      // Fall back to the built-in workflow if loading fails.
+    }
     return {
-      content: [{ type: 'text', text: INIT_WORKFLOW }],
+      content: [{ type: 'text', text }],
     };
   };
 }

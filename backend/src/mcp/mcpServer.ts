@@ -7,6 +7,7 @@ import {
 } from './getChecklistsTool.js';
 import { InitInputSchema, makeInitHandler } from './initTool.js';
 import { findChecklistsForFiles } from '../services/checklistMatchService.js';
+import { getInitPrompt } from '../services/appSettingsService.js';
 
 /**
  * Identity string returned to MCP clients during the MCP `initialize`
@@ -73,7 +74,7 @@ export function buildMcpServer(): McpServer {
       inputSchema: InitInputSchema.shape,
       annotations: { readOnlyHint: true, idempotentHint: true },
     },
-    makeInitHandler()
+    makeInitHandler(getInitPrompt)
   );
 
   server.registerTool(

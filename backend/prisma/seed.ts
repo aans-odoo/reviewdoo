@@ -1,6 +1,7 @@
 import { PrismaClient } from '@prisma/client';
 import bcrypt from 'bcrypt';
 import { randomBytes, createCipheriv } from 'node:crypto';
+import { DEFAULT_INIT_PROMPT } from '../src/mcp/initTool.js';
 
 const prisma = new PrismaClient();
 
@@ -126,6 +127,19 @@ async function main() {
   }
 
   console.log('  ✓ Created 2 AI model configs for admin user');
+
+  // --- App Settings (singleton, admin-editable) ---
+  console.log('Creating app settings...');
+
+  const existingAppSettings = await prisma.appSettings.findFirst();
+  if (!existingAppSettings) {
+    await prisma.appSettings.create({
+      data: { initPrompt: DEFAULT_INIT_PROMPT },
+    });
+    console.log('  ✓ Created default app settings');
+  } else {
+    console.log('  ✓ App settings already exist');
+  }
 
   console.log('\n✅ Seed completed successfully!');
   console.log('   Default login: admin@example.com / password123');
