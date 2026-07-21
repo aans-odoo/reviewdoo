@@ -29,11 +29,15 @@ function formatCategory(category: string): string {
  * assumed to be pre-ranked (most relevant first — see `findChecklistsForFiles`)
  * so the top `limit` are kept, and a footer tells the caller how many were
  * omitted and how to narrow the result.
+ *
+ * When `frontendUrl` is provided, each checklist item includes a link back to
+ * its detail page in the Reviewdoo web UI so developers can view or edit it.
  */
 export function formatChecklistsAsMarkdown(
   checklists: MatchedChecklist[],
   files: string[],
-  limit?: number
+  limit?: number,
+  frontendUrl?: string
 ): string {
   const fileCount = files.length;
   const fileSummary =
@@ -84,12 +88,12 @@ export function formatChecklistsAsMarkdown(
   for (const sev of SEVERITY_ORDER) {
     const bucket = groups.get(sev);
     if (!bucket || bucket.length === 0) continue;
-    appendSeverityGroup(lines, sev.toUpperCase(), bucket);
+    appendSeverityGroup(lines, sev.toUpperCase(), bucket, frontendUrl);
   }
 
   const otherBucket = groups.get('other');
   if (otherBucket && otherBucket.length > 0) {
-    appendSeverityGroup(lines, 'OTHER', otherBucket);
+    appendSeverityGroup(lines, 'OTHER', otherBucket, frontendUrl);
   }
 
   // Drop the trailing blank line emitted after the last group.
@@ -110,7 +114,8 @@ export function formatChecklistsAsMarkdown(
 function appendSeverityGroup(
   lines: string[],
   heading: string,
-  bucket: MatchedChecklist[]
+  bucket: MatchedChecklist[],
+  frontendUrl?: string
 ): void {
   lines.push(`### ${heading}`);
   lines.push('');
@@ -129,6 +134,11 @@ function appendSeverityGroup(
     }
     const prefix = tags.length > 0 ? `[${tags.join(', ')}] ` : '';
     lines.push(`- [ ] ${prefix}${c.description}`);
+    // Link to the checklist detail page in the Reviewdoo web UI.
+    if (frontendUrl) {
+      const baseUrl = frontendUrl.replace(/\/+$/, '');
+      lines.push(`  - Checklist: [View in Reviewdoo](${baseUrl}/review-checklists/${c.id})`);
+    }
     for (const ref of c.references) {
       const label = ref.description?.trim() ? ref.description.trim() : ref.url;
       lines.push(`  - Reference: [${label}](${ref.url})`);

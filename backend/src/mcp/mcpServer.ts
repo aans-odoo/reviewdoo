@@ -8,6 +8,7 @@ import {
 import { InitInputSchema, makeInitHandler } from './initTool.js';
 import { findChecklistsForFiles } from '../services/checklistMatchService.js';
 import { getInitPrompt } from '../services/appSettingsService.js';
+import { getConfig } from '../config/index.js';
 
 /**
  * Identity string returned to MCP clients during the MCP `initialize`
@@ -59,6 +60,7 @@ function readBackendVersion(): string {
  */
 export function buildMcpServer(): McpServer {
   const version = readBackendVersion();
+  const config = getConfig();
 
   const server = new McpServer(
     { name: 'reviewdoo', version },
@@ -88,6 +90,7 @@ export function buildMcpServer(): McpServer {
     },
     makeGetChecklistsHandler({
       findChecklistsForFiles,
+      frontendUrl: config.frontendUrl,
       logger: console,
     })
   );

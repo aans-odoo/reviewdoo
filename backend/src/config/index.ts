@@ -5,6 +5,7 @@ export interface Config {
   encryptionKey: string;
   corsOrigins: string[];
   apiKey: string;
+  frontendUrl: string;
 }
 
 function requireEnv(name: string): string {
@@ -34,6 +35,7 @@ export function loadConfig(): Config {
     encryptionKey: validateEncryptionKey(requireEnv('ENCRYPTION_KEY')),
     corsOrigins: corsOriginsRaw.split(',').map((origin) => origin.trim()).filter(Boolean),
     apiKey: process.env.API_KEY || '',
+    frontendUrl: process.env.FRONTEND_URL || 'http://localhost:5173',
   };
 }
 

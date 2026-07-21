@@ -87,6 +87,16 @@ collect diffs from each one separately.
 Also capture the changed file paths (e.g. \`git diff --name-only <range>\`). You
 need this exact list of paths for step 4.
 
+**Important — commit message extraction:** \`git show\` and \`git log\` indent the
+commit message body by 4 spaces. Do NOT use that indented output for line-length
+measurements or commit-message rule checks. Instead, extract the raw unindented
+commit message separately:
+- Single commit: \`git log -1 --format=%B <sha>\`
+- Range: \`git log --format=%B <base>...HEAD\`
+
+Use this raw output (no leading whitespace added by git) when evaluating any
+commit-message checklist item.
+
 ## 3. Fetch the relevant checklists
 Call \`get_review_checklists\` with the changed file paths from step 2:
 \`{ "files": [<changed file paths>] }\`. This returns only the checklist items
@@ -131,6 +141,9 @@ findings. For each finding include:
 - The file and exact line number/range (or "commit message" for message-level
   findings).
 - The specific checklist item it violates, quoted verbatim.
+- The link to the checklist item in Reviewdoo (provided as "View in Reviewdoo"
+  in the fetched checklists). Include it so the developer can view the full rule
+  and its references.
 - A concrete suggested fix (show the corrected code/text where practical).
 
 Do not include a per-item pass/fail walkthrough, a character-count play-by-play,

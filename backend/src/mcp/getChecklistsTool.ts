@@ -58,6 +58,8 @@ export interface GetChecklistsDeps {
     files: string[],
     languages?: string[]
   ) => Promise<MatchedChecklist[]>;
+  /** Base URL of the Reviewdoo frontend, used to build links to checklist detail pages. */
+  frontendUrl?: string;
   /** Optional logger used to record unexpected errors server-side. */
   logger?: { error: (msg: string, err?: unknown) => void };
 }
@@ -88,7 +90,8 @@ export function makeGetChecklistsHandler(deps: GetChecklistsDeps) {
             text: formatChecklistsAsMarkdown(
               matched,
               args.files,
-              args.limit ?? DEFAULT_CHECKLIST_LIMIT
+              args.limit ?? DEFAULT_CHECKLIST_LIMIT,
+              deps.frontendUrl
             ),
           },
         ],
