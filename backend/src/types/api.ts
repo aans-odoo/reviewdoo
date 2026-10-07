@@ -140,7 +140,6 @@ export interface PoolKeyView {
   id: string;
   keyHint: string;
   status: "active" | "invalid";
-  carriedOver: boolean;
   createdAt: string;
   lastUsedAt: string | null;
   lastErrorCategory: GeminiErrorCategory | null;

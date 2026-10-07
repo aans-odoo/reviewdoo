@@ -56,7 +56,6 @@ function toView(key: GeminiPoolKey): PoolKeyView {
     id: key.id,
     keyHint: key.keyHint,
     status: key.status,
-    carriedOver: key.carriedOver,
     createdAt: key.createdAt.toISOString(),
     lastUsedAt: key.lastUsedAt ? key.lastUsedAt.toISOString() : null,
     lastErrorCategory: key.lastErrorCategory,
@@ -169,29 +168,10 @@ export async function listKeys(actor: Actor): Promise<{
   return result;
 }
 
-/**
- * Pool status for the caller. The Migration_Notice is pending while the caller
- * owns at least one carried-over key and has not acknowledged it (5.14, 5.18, 5.19).
- */
-export async function getStatus(actor: Actor): Promise<{
-  hasActiveKey: boolean;
-  migrationNotice: { pending: boolean; keys: { id: string; keyHint: string }[] };
-}> {
-  const [active, user, carried] = await Promise.all([
-    hasActiveKey(),
-    prisma.user.findUnique({ where: { id: actor.id }, select: { keyPoolNoticeAckAt: true } }),
-    prisma.geminiPoolKey.findMany({
-      where: { ownerId: actor.id, carriedOver: true },
-      select: { id: true, keyHint: true },
-      orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
-    }),
-  ]);
-
-  const acknowledged = !user || user.keyPoolNoticeAckAt !== null;
-  return {
-    hasActiveKey: active,
-    migrationNotice: { pending: carried.length > 0 && !acknowledged, keys: carried },
-  };
+/** Pool status for the caller: whether the pool has at least one Active key. */
+export async function getStatus(actor: Actor): Promise<{ hasActiveKey: boolean }> {
+  void actor;
+  return { hasActiveKey: await hasActiveKey() };
 }
 
 /**
@@ -337,14 +317,6 @@ export async function recheckKey(
   return outcome.ok
     ? { key: toView(updated), ok: true }
     : { key: toView(updated), ok: false, reason: outcome.reason };
-}
-
-/** Record the Migration_Notice acknowledgment once, server-side (5.17, 5.18). */
-export async function acknowledgeMigrationNotice(actor: Actor): Promise<void> {
-  await prisma.user.updateMany({
-    where: { id: actor.id, keyPoolNoticeAckAt: null },
-    data: { keyPoolNoticeAckAt: new Date() },
-  });
 }
 
 /** Delete every key owned by a user, inside the caller's transaction (4.8). */

@@ -28,8 +28,6 @@ model User {
   resetTokenExpiresAt DateTime?
   createdAt           DateTime  @default(now())
   updatedAt           DateTime  @updatedAt
-  /// Migration_Notice acknowledged
-  keyPoolNoticeAckAt  DateTime?
 
   geminiPoolKeys          GeminiPoolKey[]
   createdReviewChecklists ReviewChecklist[] @relation("ReviewChecklistCreatedBy")
@@ -126,7 +124,6 @@ model GeminiPoolKey {
   /// hex HMAC-SHA256, see encryption.ts
   keyFingerprint    String                  @unique
   status            GeminiKeyStatus         @default(active)
-  carriedOver       Boolean                 @default(false)
   ownerId           String
   owner             User                    @relation(fields: [ownerId], references: [id], onDelete: Cascade)
   lastUsedAt        DateTime?

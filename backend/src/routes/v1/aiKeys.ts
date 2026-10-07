@@ -6,7 +6,6 @@ import {
   addKey,
   removeKey,
   recheckKey,
-  acknowledgeMigrationNotice,
   hasActiveKey,
 } from '../../services/keyPoolService.js';
 import {
@@ -57,16 +56,6 @@ router.post('/', validateBody(validateAddKeyBody), async (req: Request, res: Res
     const { apiKey, consent } = req.body as { apiKey: unknown; consent: unknown };
     const key = await addKey(req.user!, { apiKey, consent });
     res.status(201).json({ key, hasActiveKey: await hasActiveKey() });
-  } catch (err) {
-    next(err);
-  }
-});
-
-// Registered before the `/:id` routes so `migration-notice` is never read as an id.
-router.post('/migration-notice/ack', async (req: Request, res: Response, next: NextFunction) => {
-  try {
-    await acknowledgeMigrationNotice(req.user!);
-    res.status(204).end();
   } catch (err) {
     next(err);
   }
