@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import { getSmtpConfig, sendInviteEmail } from './smtpService.js';
+import { deleteKeysOwnedBy } from './keyPoolService.js';
 import { ConflictError, NotFoundError, ValidationError, ServiceUnavailableError } from '../utils/errors.js';
 import type { CreateUserInput, UpdateUserInput } from '../types/api.js';
 
@@ -101,6 +102,18 @@ export async function updateUser(userId: string, updates: UpdateUserInput) {
     data.avatarUrl = updates.avatarUrl;
   }
 
+  // Deactivation removes the user's pooled Gemini keys atomically with the update (Req 4.8)
+  if (updates.isActive === false) {
+    return prisma.$transaction(async (tx) => {
+      const updated = await tx.user.update({
+        where: { id: userId },
+        data,
+      });
+      await deleteKeysOwnedBy(tx, userId);
+      return updated;
+    });
+  }
+
   return prisma.user.update({
     where: { id: userId },
     data,
@@ -154,6 +167,7 @@ export async function deleteUser(userId: string) {
     }
   }
 
+  // Pooled keys are removed by the GeminiPoolKey.owner FK (onDelete: Cascade) (Req 4.8)
   await prisma.user.delete({
     where: { id: userId },
   });

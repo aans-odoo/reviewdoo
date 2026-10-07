@@ -28,8 +28,10 @@ model User {
   resetTokenExpiresAt DateTime?
   createdAt           DateTime  @default(now())
   updatedAt           DateTime  @updatedAt
+  /// Migration_Notice acknowledged
+  keyPoolNoticeAckAt  DateTime?
 
-  aiModelConfigs          AIModelConfig[]
+  geminiPoolKeys          GeminiPoolKey[]
   createdReviewChecklists ReviewChecklist[] @relation("ReviewChecklistCreatedBy")
   updatedReviewChecklists ReviewChecklist[] @relation("ReviewChecklistUpdatedBy")
 
@@ -100,30 +102,54 @@ model Reference {
   @@index([reviewChecklistId])
 }
 
-model AIModelConfig {
-  id           String      @id @default(uuid())
-  providerName String
-  modelId      String
-  encryptedKey String
-  usageType    AIUsageType
-  isActive     Boolean     @default(true)
-  userId       String
-  user         User        @relation(fields: [userId], references: [id], onDelete: Cascade)
-  createdAt    DateTime    @default(now())
-  updatedAt    DateTime    @updatedAt
+enum GeminiKeyStatus {
+  active
+  invalid
+}
 
-  @@index([userId])
-  @@index([usageType])
-  @@index([userId, usageType, isActive])
+enum GeminiKeyErrorCategory {
+  rate_limited
+  key_rejected
+  upstream_unavailable
+  network
+  unexpected_response
+}
+
+/// A Gemini API key contributed to the shared pool. Cooldown-until is held in
+/// memory by keyRotation, not persisted.
+model GeminiPoolKey {
+  id                String                  @id @default(uuid())
+  /// AES-256-GCM, base64(iv|tag|ct), same format as encrypt()
+  encryptedKey      String
+  /// last 4 chars; UI renders "…" + keyHint
+  keyHint           String
+  /// hex HMAC-SHA256, see encryption.ts
+  keyFingerprint    String                  @unique
+  status            GeminiKeyStatus         @default(active)
+  carriedOver       Boolean                 @default(false)
+  ownerId           String
+  owner             User                    @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  lastUsedAt        DateTime?
+  lastErrorCategory GeminiKeyErrorCategory?
+  lastErrorAt       DateTime?
+  /// "added time"
+  createdAt         DateTime                @default(now())
+  updatedAt         DateTime                @updatedAt
+
+  @@index([ownerId])
+  @@index([status])
 }
 
 model ReviewChecklistEmbedding {
-  id                String                @id @default(uuid())
-  vector            Unsupported("vector")
-  reviewChecklistId String                @unique
-  reviewChecklist   ReviewChecklist       @relation(fields: [reviewChecklistId], references: [id], onDelete: Cascade)
-  createdAt         DateTime              @default(now())
+  id                String                     @id @default(uuid())
+  vector            Unsupported("vector(768)")
+  /// producing model id; NULL or != EMBEDDING_MODEL = stale
+  model             String?
+  reviewChecklistId String                     @unique
+  reviewChecklist   ReviewChecklist            @relation(fields: [reviewChecklistId], references: [id], onDelete: Cascade)
+  createdAt         DateTime                   @default(now())
 
+  // HNSW index lives in SQL only (Prisma can't express hnsw/vector_cosine_ops)
   @@index([reviewChecklistId])
 }
 
@@ -155,9 +181,4 @@ model Category {
   createdAt  DateTime          @default(now())
   updatedAt  DateTime          @updatedAt
   checklists ReviewChecklist[]
-}
-
-enum AIUsageType {
-  embedding
-  processing
 }

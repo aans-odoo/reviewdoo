@@ -6,6 +6,7 @@ import { getCorsOptions } from './config/cors.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import routes from './routes/index.js';
 import mcpRoutes from './routes/mcp.js';
+import { requestRun as requestIndexerRun } from './services/indexer.js';
 
 const app = express();
 
@@ -37,6 +38,15 @@ if (process.env.NODE_ENV !== 'test' && !process.env.VERCEL) {
     console.log(`Server running on port ${config.port}`);
     console.log('MCP endpoint mounted at /mcp (open, no auth required)');
   });
+}
+
+// Backfill missing or stale embeddings on every process start (Req 9.1, 9.6).
+// This runs at module load, outside the listen guard, so it also fires on each
+// Vercel cold start (api/index.ts imports this module). Skipped in tests so
+// importing the app never starts background Gemini work. requestRun never
+// throws and does not block startup.
+if (process.env.NODE_ENV !== 'test') {
+  requestIndexerRun('startup');
 }
 
 export default app;

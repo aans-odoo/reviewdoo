@@ -1,25 +1,11 @@
 import { PrismaClient } from '@prisma/client';
 import bcrypt from 'bcrypt';
-import { randomBytes, createCipheriv } from 'node:crypto';
 import { DEFAULT_INIT_PROMPT } from '../src/mcp/initTool.js';
 
 const prisma = new PrismaClient();
 
 const SALT_ROUNDS = 12;
 const DEFAULT_PASSWORD = 'password123';
-
-function seedEncrypt(plaintext: string): string {
-  const keyHex = process.env.ENCRYPTION_KEY;
-  if (!keyHex) {
-    throw new Error('ENCRYPTION_KEY environment variable is required for seeding');
-  }
-  const key = Buffer.from(keyHex, 'hex');
-  const iv = randomBytes(12);
-  const cipher = createCipheriv('aes-256-gcm', key, iv);
-  const encrypted = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
-  const authTag = cipher.getAuthTag();
-  return Buffer.concat([iv, authTag, encrypted]).toString('base64');
-}
 
 async function main() {
   console.log('🌱 Starting database seed...');
@@ -29,7 +15,7 @@ async function main() {
   // --- Users ---
   console.log('Creating users...');
 
-  const adminUser = await prisma.user.upsert({
+  await prisma.user.upsert({
     where: { email: 'admin@example.com' },
     update: {},
     create: {
@@ -91,42 +77,8 @@ async function main() {
 
   console.log(`  ✓ Ensured ${DEFAULT_CATEGORIES.length} default categories`);
 
-  // --- AI Model Configs ---
-  console.log('Creating AI model configs...');
-
-  const existingEmbeddingConfig = await prisma.aIModelConfig.findFirst({
-    where: { userId: adminUser.id, usageType: 'embedding', isActive: true },
-  });
-  if (!existingEmbeddingConfig) {
-    await prisma.aIModelConfig.create({
-      data: {
-        providerName: 'gemini',
-        modelId: 'text-embedding-004',
-        encryptedKey: seedEncrypt('sample-gemini-api-key-for-dev'),
-        usageType: 'embedding',
-        isActive: true,
-        userId: adminUser.id,
-      },
-    });
-  }
-
-  const existingProcessingConfig = await prisma.aIModelConfig.findFirst({
-    where: { userId: adminUser.id, usageType: 'processing', isActive: true },
-  });
-  if (!existingProcessingConfig) {
-    await prisma.aIModelConfig.create({
-      data: {
-        providerName: 'openrouter',
-        modelId: 'google/gemini-2.0-flash-exp:free',
-        encryptedKey: seedEncrypt('sample-openrouter-api-key-for-dev'),
-        usageType: 'processing',
-        isActive: true,
-        userId: adminUser.id,
-      },
-    });
-  }
-
-  console.log('  ✓ Created 2 AI model configs for admin user');
+  // AI is turned on by adding Gemini keys on the AI Keys page; the seed
+  // creates no pool keys and makes no network calls.
 
   // --- App Settings (singleton, admin-editable) ---
   console.log('Creating app settings...');

@@ -1,6 +1,8 @@
 import { PrismaClient, Prisma } from '@prisma/client';
-import { getActiveProvider } from './aiConfigService.js';
-import { NotFoundError, ServiceUnavailableError, ValidationError } from '../utils/errors.js';
+import { EMBEDDING_MODEL } from '../config/embedding.js';
+import { embedQuery, isValidVector, writeChecklistEmbedding } from './embeddingService.js';
+import { requestRun } from './indexer.js';
+import { NotFoundError } from '../utils/errors.js';
 
 const prisma = new PrismaClient();
 
@@ -66,11 +68,11 @@ interface SemanticSearchParams {
   excludeId?: string;
 }
 
+/**
+ * Saving never waits on AI (Req 8.1): the checklist is persisted with no Gemini
+ * call, and the Indexer embeds it in the background after commit (8.2).
+ */
 export async function create(input: CreateReviewChecklistInput, userId: string) {
-  const provider = await getActiveProvider(userId, 'embedding');
-  const vector = await provider.generateEmbedding(input.description);
-  const vectorStr = `[${vector.join(',')}]`;
-
   const reviewChecklist = await prisma.reviewChecklist.create({
     data: {
       description: input.description,
@@ -92,22 +94,18 @@ export async function create(input: CreateReviewChecklistInput, userId: string) 
     include: CHECKLIST_INCLUDE,
   });
 
-  await prisma.$executeRawUnsafe(
-    `INSERT INTO "ReviewChecklistEmbedding" (id, vector, "reviewChecklistId", "createdAt")
-     VALUES (gen_random_uuid(), $1::vector, $2, NOW())`,
-    vectorStr,
-    reviewChecklist.id
-  );
+  requestRun('checklist-saved');
 
   return serialize(reviewChecklist);
 }
 
+/**
+ * Updates the row and, only when the description changed, deletes its
+ * embedding in the same transaction (Req 8.3); an unchanged description keeps
+ * the embedding as it was (8.4). No Gemini call; the Indexer re-embeds after
+ * commit (8.1, 8.2).
+ */
 export async function update(id: string, input: UpdateReviewChecklistInput, userId: string) {
-  const existing = await prisma.reviewChecklist.findUnique({ where: { id } });
-  if (!existing) {
-    throw new NotFoundError('Review checklist not found');
-  }
-
   const data: Prisma.ReviewChecklistUpdateInput = { updatedBy: { connect: { id: userId } } };
 
   if (input.description !== undefined) data.description = input.description;
@@ -119,28 +117,33 @@ export async function update(id: string, input: UpdateReviewChecklistInput, user
   if (input.languages !== undefined) data.languages = input.languages;
   if (input.filePatterns !== undefined) data.filePatterns = input.filePatterns;
 
-  const updated = await prisma.reviewChecklist.update({
-    where: { id },
-    data,
-    include: CHECKLIST_INCLUDE,
+  const { updated, descriptionChanged } = await prisma.$transaction(async (tx) => {
+    const existing = await tx.reviewChecklist.findUnique({
+      where: { id },
+      select: { description: true },
+    });
+    if (!existing) {
+      throw new NotFoundError('Review checklist not found');
+    }
+
+    const changed =
+      input.description !== undefined && input.description !== existing.description;
+
+    const row = await tx.reviewChecklist.update({
+      where: { id },
+      data,
+      include: CHECKLIST_INCLUDE,
+    });
+
+    if (changed) {
+      await tx.$executeRaw`DELETE FROM "ReviewChecklistEmbedding" WHERE "reviewChecklistId" = ${id}`;
+    }
+
+    return { updated: row, descriptionChanged: changed };
   });
 
-  if (input.description !== undefined && input.description !== existing.description) {
-    const provider = await getActiveProvider(userId, 'embedding');
-    const vector = await provider.generateEmbedding(input.description);
-    const vectorStr = `[${vector.join(',')}]`;
-
-    await prisma.$executeRawUnsafe(
-      `DELETE FROM "ReviewChecklistEmbedding" WHERE "reviewChecklistId" = $1`,
-      id
-    );
-    await prisma.$executeRawUnsafe(
-      `INSERT INTO "ReviewChecklistEmbedding" (id, vector, "reviewChecklistId", "createdAt")
-       VALUES (gen_random_uuid(), $1::vector, $2, NOW())`,
-      vectorStr,
-      id
-    );
-  }
+  // Trigger only after commit, so the Indexer sees the missing embedding.
+  if (descriptionChanged) requestRun('checklist-saved');
 
   return serialize(updated);
 }
@@ -259,33 +262,24 @@ export async function removeReference(referenceId: string) {
   await prisma.reference.delete({ where: { id: referenceId } });
 }
 
-export async function semanticSearch(
-  query: string,
-  userId: string,
-  params: SemanticSearchParams = {}
-) {
+/**
+ * Ranks checklists by similarity to `query`, comparing only against
+ * Current_Embeddings (Req 7.10, 10.7). The Query_Embedding comes from the team
+ * Key_Pool, independent of the caller. With no Active key, `embedQuery` throws
+ * `AINotConfiguredError` (503 "No Gemini key available") before any Gemini
+ * request is sent (10.3); it propagates unchanged.
+ */
+export async function semanticSearch(query: string, params: SemanticSearchParams = {}) {
   const limit = params.limit ?? 10;
 
-  let provider;
-  try {
-    provider = await getActiveProvider(userId, 'embedding');
-  } catch (error) {
-    if (error instanceof ServiceUnavailableError) {
-      throw new ServiceUnavailableError(
-        'No embedding AI model configuration found. Please configure an embedding model to use semantic search.'
-      );
-    }
-    throw error;
-  }
-
-  const vector = await provider.generateEmbedding(query);
+  const vector = await embedQuery(query);
   const vectorStr = `[${vector.join(',')}]`;
 
-  const queryParams: unknown[] = [vectorStr];
-  let whereClause = '';
+  const queryParams: unknown[] = [vectorStr, EMBEDDING_MODEL];
+  let whereClause = 'WHERE e.model = $2';
   if (params.excludeId) {
-    whereClause = `WHERE rc.id <> $${queryParams.length + 1}`;
     queryParams.push(params.excludeId);
+    whereClause += ` AND rc.id <> $${queryParams.length}`;
   }
   queryParams.push(limit);
   const limitIdx = queryParams.length;
@@ -302,12 +296,12 @@ export async function semanticSearch(
     }>
   >(
     `SELECT rc.id, rc.description, rc.severity, cat.name as category, rc.languages, rc."filePatterns",
-            1 - (e.vector <=> $1::vector) as similarity
+            1 - (e.vector <=> $1::vector(768)) as similarity
      FROM "ReviewChecklistEmbedding" e
      JOIN "ReviewChecklist" rc ON rc.id = e."reviewChecklistId"
      LEFT JOIN "Category" cat ON cat.id = rc."categoryId"
      ${whereClause}
-     ORDER BY e.vector <=> $1::vector
+     ORDER BY e.vector <=> $1::vector(768)
      LIMIT $${limitIdx}`,
     ...queryParams
   );
@@ -325,6 +319,9 @@ export async function semanticSearch(
 
 // --- Export/Import operations ---
 
+/** Export file format version. v2 adds `embeddingModel`; v1 vectors carry no model and are ignored on import. */
+export const EXPORT_FORMAT_VERSION = 2;
+
 interface ExportedReviewChecklist {
   description: string;
   severity: string;
@@ -333,7 +330,23 @@ interface ExportedReviewChecklist {
   languages: string[];
   filePatterns: string[];
   references: Array<{ url: string; description?: string | null }>;
-  embedding?: number[]; // pre-computed vector
+  /** Pre-computed vector; present only for Current_Embeddings. */
+  embedding?: number[];
+  /** Model that produced `embedding`; present only when `embedding` is. */
+  embeddingModel?: string;
+}
+
+/** Import items are untrusted, so the supplied vector and model are checked before use. */
+export interface ImportedReviewChecklist {
+  description: string;
+  severity: string;
+  scope?: string;
+  category?: string | null;
+  languages: string[];
+  filePatterns: string[];
+  references?: Array<{ url: string; description?: string | null }>;
+  embedding?: unknown;
+  embeddingModel?: unknown;
 }
 
 export async function exportReviewChecklists(): Promise<ExportedReviewChecklist[]> {
@@ -342,12 +355,11 @@ export async function exportReviewChecklists(): Promise<ExportedReviewChecklist[
     orderBy: { createdAt: 'asc' },
   });
 
-  // Fetch embeddings as raw vectors
-  const embeddings = await prisma.$queryRawUnsafe<
-    Array<{ reviewChecklistId: string; vector: string }>
-  >(
-    `SELECT "reviewChecklistId", vector::text FROM "ReviewChecklistEmbedding"`
-  );
+  // Only Current_Embeddings are exported; stale vectors would be ignored on import anyway.
+  const embeddings = await prisma.$queryRaw<Array<{ reviewChecklistId: string; vector: string }>>`
+    SELECT "reviewChecklistId", vector::text AS vector
+    FROM "ReviewChecklistEmbedding"
+    WHERE model = ${EMBEDDING_MODEL}`;
 
   const embeddingMap = new Map<string, number[]>();
   for (const row of embeddings) {
@@ -357,34 +369,36 @@ export async function exportReviewChecklists(): Promise<ExportedReviewChecklist[
       .replace(/\]$/, '')
       .split(',')
       .map(Number);
-    embeddingMap.set(row.reviewChecklistId, nums);
+    if (isValidVector(nums)) embeddingMap.set(row.reviewChecklistId, nums);
   }
 
-  return checklists.map((c) => ({
-    description: c.description,
-    severity: c.severity,
-    scope: c.scope,
-    category: c.category?.name ?? null,
-    languages: c.languages,
-    filePatterns: c.filePatterns,
-    references: c.references.map((r) => ({ url: r.url, description: r.description })),
-    embedding: embeddingMap.get(c.id),
-  }));
+  return checklists.map((c) => {
+    const embedding = embeddingMap.get(c.id);
+    return {
+      description: c.description,
+      severity: c.severity,
+      scope: c.scope,
+      category: c.category?.name ?? null,
+      languages: c.languages,
+      filePatterns: c.filePatterns,
+      references: c.references.map((r) => ({ url: r.url, description: r.description })),
+      ...(embedding ? { embedding, embeddingModel: EMBEDDING_MODEL } : {}),
+    };
+  });
 }
 
+/**
+ * Imports checklists with no Gemini call (Req 8.1). Each item is created in its
+ * own transaction. A supplied vector is stored in the same transaction only when
+ * it is a Valid_Vector from the current Embedding_Model; otherwise it is ignored
+ * (7.8) and the Indexer embeds the item after the loop (8.2).
+ */
 export async function importReviewChecklists(
-  data: ExportedReviewChecklist[],
+  data: ImportedReviewChecklist[],
   userId: string,
-  options: { skipDuplicates?: boolean; generateMissingEmbeddings?: boolean } = {}
+  options: { skipDuplicates?: boolean } = {}
 ) {
-  const { skipDuplicates = true, generateMissingEmbeddings = true } = options;
-
-  // Only load AI provider if we actually need to generate embeddings
-  const needsProvider = generateMissingEmbeddings && data.some((c) => !c.embedding);
-  let provider: Awaited<ReturnType<typeof getActiveProvider>> | null = null;
-  if (needsProvider) {
-    provider = await getActiveProvider(userId, 'embedding');
-  }
+  const { skipDuplicates = true } = options;
 
   let imported = 0;
   let skipped = 0;
@@ -405,41 +419,31 @@ export async function importReviewChecklists(
     }
 
     try {
-      const checklist = await prisma.reviewChecklist.create({
-        data: {
-          description: item.description,
-          severity: item.severity as any,
-          scope: (item.scope ?? 'code') as any,
-          category: categoryWrite(item.category),
-          languages: item.languages ?? [],
-          filePatterns: item.filePatterns ?? [],
-          createdBy: { connect: { id: userId } },
-          references: item.references?.length
-            ? {
-                create: item.references.map((ref) => ({
-                  url: ref.url,
-                  description: ref.description ?? undefined,
-                })),
-              }
-            : undefined,
-        },
+      await prisma.$transaction(async (tx) => {
+        const checklist = await tx.reviewChecklist.create({
+          data: {
+            description: item.description,
+            severity: item.severity as any,
+            scope: (item.scope ?? 'code') as any,
+            category: categoryWrite(item.category),
+            languages: item.languages ?? [],
+            filePatterns: item.filePatterns ?? [],
+            createdBy: { connect: { id: userId } },
+            references: item.references?.length
+              ? {
+                  create: item.references.map((ref) => ({
+                    url: ref.url,
+                    description: ref.description ?? undefined,
+                  })),
+                }
+              : undefined,
+          },
+        });
+
+        if (item.embeddingModel === EMBEDDING_MODEL && isValidVector(item.embedding)) {
+          await writeChecklistEmbedding(tx, checklist.id, item.embedding, EMBEDDING_MODEL);
+        }
       });
-
-      // Use exported embedding or generate a new one
-      let vector = item.embedding;
-      if (!vector && generateMissingEmbeddings && provider) {
-        vector = await provider.generateEmbedding(item.description);
-      }
-
-      if (vector) {
-        const vectorStr = `[${vector.join(',')}]`;
-        await prisma.$executeRawUnsafe(
-          `INSERT INTO "ReviewChecklistEmbedding" (id, vector, "reviewChecklistId", "createdAt")
-           VALUES (gen_random_uuid(), $1::vector, $2, NOW())`,
-          vectorStr,
-          checklist.id
-        );
-      }
 
       imported++;
     } catch (err: any) {
@@ -450,6 +454,9 @@ export async function importReviewChecklists(
       });
     }
   }
+
+  // One trigger after all commits; the Indexer picks up every item without a Current_Embedding.
+  if (imported > 0) requestRun('checklist-saved');
 
   return { imported, skipped, errors, total: data.length };
 }

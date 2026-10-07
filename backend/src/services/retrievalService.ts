@@ -1,8 +1,12 @@
 import { PrismaClient } from '@prisma/client';
-import { getActiveProvider } from './aiConfigService.js';
-import { ValidationError, ServiceUnavailableError } from '../utils/errors.js';
+import {
+  ValidationError,
+  ServiceUnavailableError,
+  AINotConfiguredError,
+} from '../utils/errors.js';
 import { countTokens } from '../utils/tokenCounter.js';
-import type { AIProvider } from '../providers/aiProvider.js';
+import { embedQuery } from './embeddingService.js';
+import { EMBEDDING_MODEL } from '../config/embedding.js';
 import type {
   RetrievalRequest,
   RetrievalResponse,
@@ -14,35 +18,20 @@ const prisma = new PrismaClient();
 const DEFAULT_MAX_RESULTS = 20;
 const DEFAULT_TOKEN_BUDGET = 4000;
 
-async function getEmbeddingProvider(userId?: string): Promise<{ provider: AIProvider; modelId: string }> {
-  if (userId) {
-    const config = await prisma.aIModelConfig.findFirst({
-      where: { userId, usageType: 'embedding', isActive: true },
-    });
-
-    if (!config) {
-      throw new ServiceUnavailableError(
-        'No active embedding AI model configuration found. Please configure an embedding model.'
-      );
+/**
+ * Embed the retrieval context through the shared key pool, independent of the
+ * caller (Req 10.9). No Active key → 503 "No Gemini key available" (10.3);
+ * any other embedding failure → 503 with no checklists (10.6).
+ */
+async function embedRetrievalContext(text: string): Promise<number[]> {
+  try {
+    return await embedQuery(text);
+  } catch (err) {
+    if (err instanceof AINotConfiguredError) {
+      throw new ServiceUnavailableError('No Gemini key available');
     }
-
-    const provider = await getActiveProvider(userId, 'embedding');
-    return { provider, modelId: config.modelId };
+    throw new ServiceUnavailableError('Semantic retrieval is temporarily unavailable');
   }
-
-  const config = await prisma.aIModelConfig.findFirst({
-    where: { usageType: 'embedding', isActive: true },
-    orderBy: { createdAt: 'desc' },
-  });
-
-  if (!config) {
-    throw new ServiceUnavailableError(
-      'No active embedding AI model configuration available. Please ensure at least one user has configured an embedding model.'
-    );
-  }
-
-  const provider = await getActiveProvider(config.userId, 'embedding');
-  return { provider, modelId: config.modelId };
 }
 
 function buildReviewChecklistText(item: RankedChecklistItem): string {
@@ -50,10 +39,7 @@ function buildReviewChecklistText(item: RankedChecklistItem): string {
   return `[${item.severity}]${cat} ${item.description}`;
 }
 
-export async function retrieve(
-  request: RetrievalRequest,
-  userId?: string
-): Promise<RetrievalResponse> {
+export async function retrieve(request: RetrievalRequest): Promise<RetrievalResponse> {
   const diff = request.diff?.trim() ?? '';
   const files = request.files ?? [];
 
@@ -64,10 +50,8 @@ export async function retrieve(
   const maxResults = request.maxResults ?? DEFAULT_MAX_RESULTS;
   const tokenBudget = request.tokenBudget ?? DEFAULT_TOKEN_BUDGET;
 
-  const { provider, modelId } = await getEmbeddingProvider(userId);
-
-  const contextText = [diff, ...files].filter(Boolean).join('\n');
-  const contextEmbedding = await provider.generateEmbedding(contextText);
+  const contextText = [diff, ...files].join('\n');
+  const contextEmbedding = await embedRetrievalContext(contextText);
   const vectorStr = `[${contextEmbedding.join(',')}]`;
 
   const rawReviewChecklists = await queryReviewChecklists(vectorStr, maxResults, request.language);
@@ -96,7 +80,7 @@ export async function retrieve(
       totalCandidates,
       returnedCount: checklistItems.length,
       tokenCount,
-      modelUsed: modelId,
+      modelUsed: EMBEDDING_MODEL,
     },
   };
 }
@@ -107,7 +91,8 @@ async function queryReviewChecklists(
   language?: string
 ): Promise<RankedChecklistItem[]> {
   let query: string;
-  const params: unknown[] = [vectorStr];
+  // Only Current_Embeddings (stored with the fixed Embedding_Model) are ranked (10.7).
+  const params: unknown[] = [vectorStr, EMBEDDING_MODEL];
 
   if (language) {
     query = `
@@ -118,9 +103,9 @@ async function queryReviewChecklists(
       FROM "ReviewChecklistEmbedding" e
       JOIN "ReviewChecklist" rc ON rc.id = e."reviewChecklistId"
       LEFT JOIN "Category" cat ON cat.id = rc."categoryId"
-      WHERE $2 = ANY(rc.languages)
+      WHERE e.model = $2 AND $3 = ANY(rc.languages)
       ORDER BY e.vector <=> $1::vector
-      LIMIT $3`;
+      LIMIT $4`;
     params.push(language, limit);
   } else {
     query = `
@@ -131,8 +116,9 @@ async function queryReviewChecklists(
       FROM "ReviewChecklistEmbedding" e
       JOIN "ReviewChecklist" rc ON rc.id = e."reviewChecklistId"
       LEFT JOIN "Category" cat ON cat.id = rc."categoryId"
+      WHERE e.model = $2
       ORDER BY e.vector <=> $1::vector
-      LIMIT $2`;
+      LIMIT $3`;
     params.push(limit);
   }
 

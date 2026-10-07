@@ -1,5 +1,6 @@
 import type { Request, Response, NextFunction } from 'express';
 import { AppError } from '../utils/errors.js';
+import { redactError } from '../utils/redact.js';
 
 export function errorHandler(
   err: Error,
@@ -19,7 +20,8 @@ export function errorHandler(
     return;
   }
 
-  console.error('Unhandled error', err);
+  // Never log raw errors: they may carry API key values (Req 11.4).
+  console.error('Unhandled error', redactError(err));
 
   res.status(500).json({
     error: {

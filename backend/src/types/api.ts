@@ -1,3 +1,5 @@
+import type { GeminiErrorCategory } from "../providers/geminiClient";
+
 export interface ApiErrorResponse {
   error: {
     code: string;
@@ -123,37 +125,42 @@ export interface RankedChecklistItem {
   similarityScore: number;
 }
 
-export interface CreateAIModelConfigInput {
-  providerName: string;
-  modelId: string;
-  apiKey: string;
-  usageType: "embedding" | "processing";
-}
+/** Plain-language reason returned when Key_Validation fails (Req 2.8, 4.5). */
+export type KeyFailureReason =
+  | "Key rejected by Gemini"
+  | "Quota exceeded"
+  | "Gemini unreachable"
+  | "Unexpected response from Gemini";
 
-export interface UpdateAIModelConfigInput {
-  providerName?: string;
-  modelId?: string;
-  apiKey?: string;
-  usageType?: "embedding" | "processing";
-  isActive?: boolean;
-}
-
-export interface AIModelConfigResponse {
+/**
+ * Pool_Key as exposed by the API. Only the Key_Hint ever leaves the Backend;
+ * the key value (plaintext or encrypted) and its fingerprint are never included (Req 4.1, 11.3).
+ */
+export interface PoolKeyView {
   id: string;
-  providerName: string;
-  modelId: string;
-  keySet: boolean;
-  usageType: "embedding" | "processing";
-  isActive: boolean;
-  userId: string;
+  keyHint: string;
+  status: "active" | "invalid";
+  carriedOver: boolean;
   createdAt: string;
-  updatedAt: string;
+  lastUsedAt: string | null;
+  lastErrorCategory: GeminiErrorCategory | null;
+  lastErrorAt: string | null;
+  coolingDownUntil: string | null;
 }
 
-export interface TestAIModelConfigResult {
-  ok: boolean;
-  usageType: "embedding" | "processing";
-  latencyMs: number;
-  message: string;
-  details?: Record<string, unknown>;
+/** Pool_Key with its Owner, sent to Admins only in the "All keys" list (Req 4.3). */
+export interface PoolKeyAdminView extends PoolKeyView {
+  owner: { id: string; name: string; email: string; avatarUrl: string };
+}
+
+/** Indexer progress shown in the Admin Indexing_Panel (Req 9.7). */
+export interface IndexerStatus {
+  indexed: number;
+  total: number;
+  running: boolean;
+  lastRun: {
+    endedAt: string;
+    failed: number;
+    stopReason: "completed" | "no_active_key" | "keys_busy";
+  } | null;
 }

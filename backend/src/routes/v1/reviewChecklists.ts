@@ -11,6 +11,8 @@ import {
   semanticSearch,
   exportReviewChecklists,
   importReviewChecklists,
+  EXPORT_FORMAT_VERSION,
+  type ImportedReviewChecklist,
 } from '../../services/reviewChecklistService.js';
 import { authMiddleware } from '../../middleware/auth.js';
 import { requireRole } from '../../middleware/requireRole.js';
@@ -28,7 +30,7 @@ router.get('/export', authMiddleware, requireRole('admin'), async (_req: Request
   try {
     const data = await exportReviewChecklists();
     res.setHeader('Content-Disposition', 'attachment; filename="review-checklists-export.json"');
-    res.json({ reviewChecklists: data, exportedAt: new Date().toISOString(), version: 1 });
+    res.json({ reviewChecklists: data, exportedAt: new Date().toISOString(), version: EXPORT_FORMAT_VERSION });
   } catch (err) {
     next(err);
   }
@@ -139,18 +141,11 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
 router.post('/import', requireRole('admin'), async (req: Request, res: Response, next: NextFunction) => {
   try {
     const userId = req.user!.id;
-    const { reviewChecklists, skipDuplicates, generateMissingEmbeddings } = req.body as {
-      reviewChecklists: Array<{
-        description: string;
-        severity: string;
-        category: string;
-        languages: string[];
-        filePatterns: string[];
-        references?: Array<{ url: string; description?: string | null }>;
-        embedding?: number[];
-      }>;
+    // `generateMissingEmbeddings` (v1 clients) is ignored: the Indexer embeds
+    // imported items in the background.
+    const { reviewChecklists, skipDuplicates } = req.body as {
+      reviewChecklists: ImportedReviewChecklist[];
       skipDuplicates?: boolean;
-      generateMissingEmbeddings?: boolean;
     };
 
     if (!Array.isArray(reviewChecklists) || reviewChecklists.length === 0) {
@@ -183,10 +178,7 @@ router.post('/import', requireRole('admin'), async (req: Request, res: Response,
         references: c.references ?? [],
       })),
       userId,
-      {
-        skipDuplicates: skipDuplicates ?? true,
-        generateMissingEmbeddings: generateMissingEmbeddings ?? true,
-      }
+      { skipDuplicates: skipDuplicates ?? true }
     );
 
     res.json(result);
@@ -252,9 +244,8 @@ router.delete('/:id/references/:refId', async (req: Request, res: Response, next
 
 router.post('/semantic-search', validateBody(validateSemanticSearchBody), async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const userId = req.user!.id;
     const { query, limit, excludeId } = req.body as { query: string; limit?: number; excludeId?: string };
-    const results = await semanticSearch(query, userId, { limit, excludeId });
+    const results = await semanticSearch(query, { limit, excludeId });
     res.json({ results });
   } catch (err) {
     next(err);

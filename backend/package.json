@@ -5,8 +5,9 @@
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
-    "postinstall": "prisma generate && prisma migrate deploy && tsx prisma/seed.ts",
-    "start": "npx prisma migrate deploy && npx tsx prisma/seed.ts && node dist/server.js",
+    "postinstall": "prisma generate && tsx prisma/carryOverGeminiKeys.ts && prisma migrate deploy && tsx prisma/seed.ts",
+    "start": "npx tsx prisma/carryOverGeminiKeys.ts && npx prisma migrate deploy && npx tsx prisma/seed.ts && node dist/server.js",
+    "keys:carry-over": "tsx prisma/carryOverGeminiKeys.ts",
     "start:build": "npm run build && npm run start",
     "test": "vitest run",
     "test:watch": "vitest",

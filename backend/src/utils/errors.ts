@@ -40,29 +40,72 @@ export class AIProviderError extends AppError {
   readonly code = 'AI_PROVIDER_ERROR';
 }
 
-/**
- * Raised when an AI provider responds with HTTP 429 (quota / rate limit
- * exceeded). Unlike a generic `AIProviderError`, this is a *transient,
- * retry-after* condition: the ingestion pipeline propagates it so the
- * historical fetcher can pause-and-resume (mirroring the GitHub
- * `RateLimitError` flow) rather than discarding the comment.
- *
- * `retryAfterMs` carries the provider-supplied wait hint (parsed from the
- * `Retry-After` header) when available; `undefined` means "unknown — caller
- * should fall back to a bounded polling interval".
- */
-export class AIRateLimitError extends AppError {
-  readonly statusCode = 429;
-  readonly code = 'AI_RATE_LIMIT';
-  readonly retryAfterMs: number | undefined;
-
-  constructor(message: string, retryAfterMs?: number, details?: unknown) {
-    super(message, details);
-    this.retryAfterMs = retryAfterMs;
-  }
-}
-
 export class ServiceUnavailableError extends AppError {
   readonly statusCode = 503;
   readonly code = 'SERVICE_UNAVAILABLE';
+}
+
+/**
+ * Raised when the shared Gemini key pool has no Active key. No Gemini request
+ * is sent in this case.
+ */
+export class AINotConfiguredError extends AppError {
+  readonly statusCode = 503;
+  readonly code = 'AI_NOT_CONFIGURED';
+
+  constructor(message = 'No Gemini key available', details?: unknown) {
+    super(message, details);
+  }
+}
+
+/**
+ * Raised when every untried Active key in the pool is cooling down after a
+ * rate limit. Transient: callers may retry once the soonest cooldown ends.
+ */
+export class AIKeysBusyError extends AppError {
+  readonly statusCode = 503;
+  readonly code = 'AI_KEYS_BUSY';
+
+  constructor(message = 'All keys are busy, try again shortly', details?: unknown) {
+    super(message, details);
+  }
+}
+
+/**
+ * Raised when a Gemini key fails the validation embedding call on add or
+ * re-check. `reason` is the user-facing failure reason and is also used as
+ * the error message, so the API returns it as `error.message`.
+ */
+export class KeyValidationError extends AppError {
+  readonly statusCode = 422;
+  readonly code = 'KEY_VALIDATION_FAILED';
+  readonly reason: string;
+
+  constructor(reason: string, details?: unknown) {
+    super(reason, details);
+    this.reason = reason;
+  }
+}
+
+/** Raised when embedding input is empty or whitespace-only. No request is sent. */
+export class EmptyEmbeddingInputError extends AppError {
+  readonly statusCode = 400;
+  readonly code = 'EMPTY_EMBEDDING_INPUT';
+
+  constructor(message = 'Embedding input must not be empty', details?: unknown) {
+    super(message, details);
+  }
+}
+
+/**
+ * Raised when Gemini returns a vector that is not 768 finite numbers or has a
+ * zero L2 norm. Treated as an `unexpected_response`; nothing is stored.
+ */
+export class InvalidVectorError extends AppError {
+  readonly statusCode = 502;
+  readonly code = 'INVALID_VECTOR';
+
+  constructor(message = 'Unexpected response from Gemini', details?: unknown) {
+    super(message, details);
+  }
 }

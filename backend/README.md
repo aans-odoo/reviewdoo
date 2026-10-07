@@ -1,6 +1,6 @@
 # Reviewdoo — Backend
 
-Node.js/Express REST API with Prisma ORM, PostgreSQL + pgvector, and AI provider integrations.
+Node.js/Express REST API with Prisma ORM, PostgreSQL + pgvector, and Gemini embeddings for semantic features.
 
 ## Setup
 
@@ -20,17 +20,22 @@ npx prisma generate
 npm run dev
 ```
 
+Semantic search, duplicate detection, and the Retrieval API need at least one Gemini key. Keys are not set in `.env`: any signed-in user adds them on the **AI Keys** page (see [AI Keys](#ai-keys)).
+
 ## Scripts
 
 | Script | Description |
 |--------|-------------|
 | `npm run dev` | Start dev server with hot reload (tsx watch) |
 | `npm run build` | Compile TypeScript to `dist/` |
-| `npm run start` | Run compiled server |
+| `npm run start` | Run `keys:carry-over`, `prisma migrate deploy`, the seed, then the compiled server |
+| `npm run keys:carry-over` | One-time step that stages old Gemini keys for the key pool migration (see [Upgrading](#upgrading)) |
 | `npm run test` | Run tests (vitest) |
 | `npm run prisma:generate` | Regenerate Prisma client |
 | `npm run prisma:migrate` | Run database migrations |
 | `npm run prisma:seed` | Seed database with sample data |
+
+`postinstall` runs `prisma generate`, `keys:carry-over`, `prisma migrate deploy`, and the seed, in that order.
 
 ## Environment Variables
 
@@ -38,20 +43,11 @@ npm run dev
 |----------|----------|---------|-------------|
 | `DATABASE_URL` | Yes | — | PostgreSQL connection string (must have pgvector extension) |
 | `JWT_SECRET` | Yes | — | Secret for signing JWT tokens (min 32 chars) |
-| `ENCRYPTION_KEY` | Yes | — | AES-256-GCM key for encrypting API keys and SMTP passwords (64 hex chars) |
-| `PORT` | No | `3000` | Backend server port |
+| `ENCRYPTION_KEY` | Yes | — | AES-256-GCM key for encrypting Gemini keys and SMTP passwords (64 hex chars). See [Security](#security) |
+| `PORT` | No | `5000` | Backend server port |
 | `CORS_ORIGINS` | No | `http://localhost:5173` | Comma-separated allowed CORS origins |
-| `API_KEY` | No | — | API key for external tool access to Retrieval API |
-| `GEMINI_API_KEY` | No | — | Default Gemini API key (users configure their own via UI) |
-| `OPENROUTER_API_KEY` | No | — | Default OpenRouter API key (users configure their own via UI) |
-| `WEBHOOK_SECRET` | No | — | Secret for verifying GitHub webhook signatures. Optional — the webhook handler is dormant unless this is set, and ongoing ingestion runs through polling regardless. Set this only if the operator has repo-admin access and wants the optional low-latency webhook path. |
-| `INGESTION_DEDUP_SIMILARITY_THRESHOLD` | No | `0.92` | Cosine-similarity threshold above which a new comment merges into an existing checklist. Must be strictly between 0 and 1. |
-| `INGESTION_HISTORICAL_PAGE_SIZE` | No | `100` | Page size used by the historical fetcher when calling platform search/list endpoints. |
-| `INGESTION_HISTORICAL_MAX_RETRIES` | No | `3` | Maximum retry attempts for transient errors (5xx, network) inside the historical fetch loop and the GitHub HTTP client. |
-| `INGESTION_PIPELINE_RETRIES` | No | `3` | Maximum retry attempts for transient errors inside a single pipeline stage (extract, embed, dedup). |
-| `INGESTION_POLLING_INTERVAL_MIN` | No | `10` | Cadence (in minutes) at which the polling scheduler walks tracked authors. |
-| `INGESTION_POLLING_LOOKBACK_BUFFER_MIN` | No | `60` | Extra lookback (in minutes) added to `Author.lastIngested` when computing each polling cycle's window. Guards against clock skew and late-arriving comments. |
-| `INGESTION_POLLING_ENABLED` | No | `true` | Whether the polling scheduler runs at all. Set to `false` only for tests or one-off operational scenarios. |
+| `FRONTEND_URL` | No | `http://localhost:5173` | Frontend base URL, used for checklist links in MCP responses |
+| `API_KEY` | No | — | API key for external tool access to the Retrieval API |
 
 ## API Endpoints
 
@@ -63,8 +59,12 @@ All endpoints are prefixed with `/api/v1`.
 |--------|------|------|-------------|
 | `POST` | `/auth/login` | None | Log in with email and password, returns JWT |
 | `POST` | `/auth/logout` | JWT | Invalidate current session |
+| `GET` | `/auth/setup/validate` | None | Check an invite token |
 | `POST` | `/auth/setup` | None | Set password via invite token, returns JWT |
+| `POST` | `/auth/forgot-password` | None | Send a password reset email |
+| `POST` | `/auth/reset-password` | None | Set a new password via reset token |
 | `GET` | `/auth/me` | JWT | Get current user info |
+| `PATCH` | `/auth/profile` | JWT | Update own profile |
 
 ### User Management (Admin Only)
 
@@ -74,6 +74,7 @@ All endpoints are prefixed with `/api/v1`.
 | `POST` | `/users` | JWT + Admin | Create user (sends invite email) |
 | `PUT` | `/users/:id` | JWT + Admin | Update user role or status |
 | `POST` | `/users/:id/reinvite` | JWT + Admin | Resend invitation email |
+| `DELETE` | `/users/:id` | JWT + Admin | Delete user |
 
 ### SMTP Configuration (Admin Only)
 
@@ -83,166 +84,124 @@ All endpoints are prefixed with `/api/v1`.
 | `PUT` | `/smtp-config` | JWT + Admin | Create or update SMTP config |
 | `POST` | `/smtp-config/test` | JWT + Admin | Send test email |
 
-### AI Model Configuration
+### AI Keys
 
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
-| `GET` | `/ai-model-configs` | JWT | List current user's AI configs |
-| `POST` | `/ai-model-configs` | JWT | Create AI model config |
-| `PUT` | `/ai-model-configs/:id` | JWT | Update AI model config |
-| `DELETE` | `/ai-model-configs/:id` | JWT | Delete AI model config |
+| `GET` | `/ai-keys` | JWT | `{ hasActiveKey, myKeys }`. Admins also get `allKeys` with each key's owner |
+| `GET` | `/ai-keys/status` | JWT | `{ hasActiveKey, migrationNotice }` |
+| `POST` | `/ai-keys` | JWT | Add a key: `{ apiKey, consent: true }`. 400 on validation or the 5-key limit, 409 on duplicate, 422 `KEY_VALIDATION_FAILED` if Gemini rejects it |
+| `DELETE` | `/ai-keys/:id` | JWT (owner or Admin) | Remove a key |
+| `POST` | `/ai-keys/:id/recheck` | JWT (owner or Admin) | Re-test an Invalid key and reactivate it on success |
+| `POST` | `/ai-keys/migration-notice/ack` | JWT | Dismiss the one-time imported-keys notice |
+| `GET` | `/ai-keys/indexer` | JWT + Admin | Indexer status (indexed count, running, last run) |
+| `POST` | `/ai-keys/indexer/run` | JWT + Admin | Start a re-index. 503 `AI_NOT_CONFIGURED` with no Active key |
 
-### Authors
+Responses never include the key value, ciphertext, or fingerprint; only a hint (the last 4 characters).
 
-| Method | Path | Auth | Description |
-|--------|------|------|-------------|
-| `GET` | `/authors` | JWT | List all authors with ingestion status |
-| `POST` | `/authors` | JWT | Create author (triggers historical ingestion) |
-| `DELETE` | `/authors/:id` | JWT + Admin | Delete author |
-| `POST` | `/authors/:id/refetch` | JWT + Admin | Re-enqueue a fresh historical ingestion job for the author |
-| `POST` | `/authors/:id/polling/pause` | JWT + Admin | Pause polling for the author (sets `pollingPaused=true`) |
-| `POST` | `/authors/:id/polling/resume` | JWT + Admin | Resume polling for the author (sets `pollingPaused=false`) |
-
-### Checklist Items
+### Review Checklists
 
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
-| `GET` | `/checklist-items` | JWT | List items (paginated, filterable, text search) |
-| `GET` | `/checklist-items/:id` | JWT | Get item detail with references |
-| `POST` | `/checklist-items` | JWT | Create item manually |
-| `PUT` | `/checklist-items/:id` | JWT | Update item (recomputes embedding) |
-| `DELETE` | `/checklist-items/:id` | JWT | Delete item and associated data |
-| `POST` | `/checklist-items/:id/references` | JWT | Add reference to item |
-| `DELETE` | `/checklist-items/:id/references/:refId` | JWT | Remove reference |
-| `POST` | `/checklist-items/semantic-search` | JWT | Semantic search across items |
+| `GET` | `/review-checklists` | JWT | List items (paginated, filterable, text search) |
+| `GET` | `/review-checklists/:id` | None | Get item detail with references (public, shareable) |
+| `POST` | `/review-checklists` | JWT | Create item |
+| `PUT` | `/review-checklists/:id` | JWT | Update item |
+| `DELETE` | `/review-checklists/:id` | JWT | Delete item and associated data |
+| `POST` | `/review-checklists/:id/references` | JWT | Add reference to item |
+| `DELETE` | `/review-checklists/:id/references/:refId` | JWT | Remove reference |
+| `POST` | `/review-checklists/semantic-search` | JWT | Semantic search across items |
+| `GET` | `/review-checklists/export` | JWT + Admin | Export all items as JSON |
+| `POST` | `/review-checklists/import` | JWT + Admin | Import items from an export file |
 
-### Guideline Sets
+Saving a checklist never calls Gemini. The Indexer embeds new and changed items in the background.
 
-| Method | Path | Auth | Description |
-|--------|------|------|-------------|
-| `GET` | `/guideline-sets` | JWT | List all guideline sets with guidelines |
-| `POST` | `/guideline-sets` | JWT | Create guideline set |
-| `PUT` | `/guideline-sets/:id` | JWT | Update guideline set |
-| `DELETE` | `/guideline-sets/:id` | JWT | Delete set and all guidelines |
-| `POST` | `/guideline-sets/:id/guidelines` | JWT | Add guideline to set |
-
-### Guidelines
+### Categories
 
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
-| `PUT` | `/guidelines/:id` | JWT | Update guideline (recomputes embedding) |
-| `DELETE` | `/guidelines/:id` | JWT | Delete guideline |
-| `POST` | `/guidelines/semantic-search` | JWT | Semantic search across guidelines |
+| `GET` | `/categories` | JWT | List categories |
+| `POST` | `/categories` | JWT + Admin | Create category |
+| `PUT` | `/categories/:id` | JWT + Admin | Update category |
+| `DELETE` | `/categories/:id` | JWT + Admin | Delete category |
 
-### Ingestion Logs
-
-| Method | Path | Auth | Description |
-|--------|------|------|-------------|
-| `GET` | `/ingestion-logs` | JWT | List logs (paginated, filterable by status/author) |
-| `GET` | `/ingestion-logs/:id` | JWT | Get log detail |
-| `GET` | `/ingestion-logs/:id/events` | JWT | List structured `IngestionEvent` rows for the run (paginated, filterable by `kind`) |
-
-### Ingestion Configuration (Admin Only)
+### App Settings
 
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
-| `GET` | `/ingestion/github-config` | JWT + Admin | Get the active `IngestionGitHubConfig` (credential masked) |
-| `PUT` | `/ingestion/github-config` | JWT + Admin | Create or update the active `IngestionGitHubConfig` (credential is encrypted at rest) |
-| `POST` | `/ingestion/github-config/test` | JWT + Admin | Run `validateCredential` against the supplied (or stored) credential without persisting anything |
-| `GET` | `/ingestion/ai-config` | JWT + Admin | Get the active `IngestionAIConfig` (processing + embedding `AIModelConfig` ids) |
-| `PUT` | `/ingestion/ai-config` | JWT + Admin | Create or update the active `IngestionAIConfig` |
-| `GET` | `/ingestion/ai-config/health` | JWT + Admin | Resolve both providers and report whether they're usable for ingestion |
-| `GET` | `/ingestion/ai-config/options` | JWT + Admin | List `AIModelConfig` rows eligible to back ingestion (admin-owned, processing- or embedding-capable) |
-| `POST` | `/ingestion/backfill-reference-keys` | JWT + Admin | Backfill `(externalCommentId, commentKind)` on legacy `Reference` rows by parsing their stored URLs |
-| `GET` | `/ingestion/polling/status` | JWT + Admin | Per-author snapshot of polling health (last-run status, `lastIngested`, paused flag) |
+| `GET` | `/app-settings` | None | Get team settings (e.g. logo, MCP init prompt) |
+| `PUT` | `/app-settings` | JWT + Admin | Update team settings |
 
-### Rejected Comments (Admin Only)
+### MCP Clients (Admin Only)
 
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
-| `GET` | `/rejected-comments` | JWT + Admin | List comments the Qualification Gate discarded (paginated, filterable by `verdictReason`, comment author, PR author, comment kind) |
-| `POST` | `/rejected-comments/:id/promote` | JWT + Admin | Override the gate verdict and run the comment through the rest of the pipeline (extract → embed → dedup → persist) |
-| `DELETE` | `/rejected-comments/:id` | JWT + Admin | Permanently delete a rejected comment |
-
-### Webhooks
-
-| Method | Path | Auth | Description |
-|--------|------|------|-------------|
-| `POST` | `/webhooks/github` | Signature | Receive GitHub webhook events |
+| `GET` | `/mcp-clients` | JWT + Admin | Snapshot of MCP clients currently connected |
+| `GET` | `/mcp-clients/stream` | `?token=` JWT + Admin | Server-Sent Events feed of the same snapshot |
 
 ### Retrieval API
 
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
-| `POST` | `/retrieval` | API Key | Retrieve relevant items for PR context |
+| `POST` | `/retrieval` | API Key | Retrieve relevant items for PR context. 503 "No Gemini key available" when the pool has no Active key |
 
-### Prompt Generator
+## AI Keys
 
-| Method | Path | Auth | Description |
-|--------|------|------|-------------|
-| `GET` | `/prompt-generator/types` | JWT | List registered prompt types and their input fields |
-| `POST` | `/prompt-generator` | JWT | Generate review prompt for AI IDE |
+Reviewdoo uses one shared pool of Gemini API keys for all embedding work. Any signed-in user adds a key on the **AI Keys** page (get one from [Google AI Studio](https://aistudio.google.com/app/apikey)). The key is tested with one embedding call before it is saved. Each user can add up to 5 keys. Members see and manage their own keys; Admins see and manage all of them.
 
-## Ingestion Pipeline
+Requests rotate across Active keys and fail over on rate limits or errors. Keys from the same Google Cloud project share one quota, so adding several keys from one project does not raise throughput. Use keys from separate projects for more capacity.
 
-The ingestion pipeline turns review feedback that tracked PR authors *receive* on their pull requests into reusable `ReviewChecklist` rows. End-to-end it has six stages: fetch (polling or webhooks) → qualification gate → extract → embed → dedup → persist. The frontend surfaces (Ingestion Configs, Ingestion Logs, Rejected Comments) at `/admin/ingestion` are the day-to-day operating UI; the endpoints above are the API.
+With no Active key, saving and listing checklists still work. Semantic search, duplicate detection, and `/retrieval` are unavailable until a key is added.
 
-See `.kiro/specs/review-checklist-pipeline/design.md` for the full architecture, and [`docs/PLATFORM_ADAPTERS.md`](docs/PLATFORM_ADAPTERS.md) for how to add a new platform.
+### Indexer
 
-### Two ingestion configs, both required
+The Indexer embeds every checklist with a missing or stale embedding. It runs in-process on startup, after a checklist is saved or imported, and after a key is added. On Vercel it runs on cold starts and is best-effort, so Admins can press **Re-index now** on the AI Keys page to finish the job.
 
-The pipeline is driven by two singleton config rows that an admin sets up once:
+### Changing the embedding model
 
-- **`IngestionGitHubConfig`** — the platform credential. Holds a GitHub PAT (or, in the future, a GitHub App installation token), an `allowedScopes` list (empty means "all repos the credential can read"), and the credential kind. Encrypted at rest with `ENCRYPTION_KEY`. Manage via `GET/PUT /ingestion/github-config`; verify via `POST /ingestion/github-config/test`.
-- **`IngestionAIConfig`** — points at two existing admin-owned `AIModelConfig` rows: one for *processing* (gate classification + extraction, must be a chat-completion model) and one for *embedding* (must be an embedding model). Manage via `GET/PUT /ingestion/ai-config`; check that both providers resolve via `GET /ingestion/ai-config/health`; list eligible configs via `GET /ingestion/ai-config/options`.
+The model is fixed in code: `gemini-embedding-001` at 768 dimensions, defined in `src/config/embedding.ts`. To change it, edit `EMBEDDING_MODEL` (and the request shape in `buildEmbedRequest` if the new model needs it) in that module. The replacement model must support 768-value output. Embeddings from another model are treated as stale, so the next startup re-indexes every checklist automatically.
 
-Both configs are global to the deployment and admin-only. The pipeline never falls back to "the first active admin's keys" — that legacy webhook hack is removed; if either config is missing or unhealthy, ingestion runs fail with a deterministic error in `IngestionLog`.
+For example, `gemini-embedding-2` has no `taskType`; switching to it means dropping `taskType` and prefixing the text instead (`task: search result | query: …` for queries, `title: none | text: …` for documents).
 
-### Polling vs webhooks — polling is primary
+## Upgrading
 
-The default ongoing-ingestion path is **polling**. The scheduler (`backend/src/jobs/pollingScheduler.ts`) wakes every `INGESTION_POLLING_INTERVAL_MIN` minutes and walks every non-paused tracked author, asking the platform adapter for PRs updated since `Author.lastIngested - INGESTION_POLLING_LOOKBACK_BUFFER_MIN`. Each polling run produces an `IngestionLog` with `source='polling:github'` so admins can inspect what happened.
+The `20260720000000_gemini_key_pool` migration replaces the old per-user AI config with the key pool:
 
-This is the v1 deployment target because the operating team contributes to repos they don't own and so cannot configure GitHub webhooks (which need repo-admin access). Polling acceptably trades a few minutes of latency for "works for any contributor on any repo they can read."
+- Gemini keys from the old AI config move into the pool as Active, keeping their owner. Each owner sees a one-time notice listing the imported keys and can remove any of them on the AI Keys page.
+- OpenRouter keys are dropped.
+- Stored embeddings that are not 768-dimension are deleted, and the Indexer rebuilds them with the current model.
 
-The **Webhook_Handler** at `POST /webhooks/github` is kept in the codebase as an *optional accelerator* for installations that do have repo-admin access:
+Deploy order matters. `npm run keys:carry-over` must run before `npx prisma migrate deploy`, because decrypting the old keys needs Node and `ENCRYPTION_KEY`. `npm run start` and `postinstall` already do this. If you deploy by hand:
 
-- It is dormant unless `WEBHOOK_SECRET` is set; without it, the route returns `HTTP 503 webhook_not_configured` and incoming deliveries are rejected.
-- Even when set, it does not replace polling — it complements it. Polling is the source of truth; webhooks just shorten the latency from minutes to seconds.
-- Polling and webhooks share the same idempotency key `(externalCommentId, commentKind)`, so the same comment arriving via both paths is deduplicated automatically.
+```bash
+npm run keys:carry-over
+npx prisma migrate deploy
+```
 
-### Qualification Gate
+If old Gemini keys exist and the carry-over step was skipped, the migration stops with "Run npm run keys:carry-over before prisma migrate deploy". The migration runs in one transaction, so on any failure nothing changes. Fix the cause, then mark it rolled back and redeploy:
 
-Before any AI extraction or embedding happens, every `RawComment` flows through the **Qualification_Gate** (`backend/src/services/qualificationGate.ts`). It is a deterministic rule funnel followed by an LLM classifier:
+```bash
+npx prisma migrate resolve --rolled-back 20260720000000_gemini_key_pool
+npm run keys:carry-over
+npx prisma migrate deploy
+```
 
-1. Reject self-reviews (`commentAuthor === prAuthor`).
-2. Reject comments authored by bots (`user.type === 'Bot'` or `[bot]` username suffix).
-3. Reject comments shorter than the configured floor (administrative noise like `lgtm`, `+1`).
-4. For everything that survives, ask the processing AI provider to classify the comment as `actionable_review_feedback` / `social_or_logistical` / `code_question_or_clarification`. Only the first classification produces a `save` verdict; the others produce `discard`.
+## Security
 
-Discarded comments are persisted as `RejectedComment` rows so admins can review and tune the gate. Saved comments are extracted, embedded, and either merged into a similar existing checklist (when cosine similarity ≥ `INGESTION_DEDUP_SIMILARITY_THRESHOLD`) or persisted as a new one.
-
-### Rejected comments — the tuning loop
-
-Every `discard` verdict from the gate writes a `RejectedComment` row carrying the original comment, the structured `verdictReason` (e.g. `bot_author`, `too_short`, `social_or_logistical`), and the AI's classification reasoning where applicable. Admins use the **Rejected Comments** page to:
-
-- Spot-check what the gate is filtering out.
-- **Promote** misclassifications back into the pipeline. A promoted comment skips the gate and runs straight through extract → embed → dedup → persist (`POST /rejected-comments/:id/promote`), exactly as if the gate had returned `save`. This is the primary tuning mechanism — promotions tell admins where the gate is too aggressive, no re-fetching required.
-- Permanently delete uninteresting rejections.
-
-### Idempotency model
-
-The pipeline keys ingestion off `(externalCommentId, commentKind)`, not URLs (GitHub comment IDs are stable across edits and URL changes; URLs are not). A partial unique index on the `Reference` table enforces this at the database level. Existing `Reference` rows that pre-date this schema (where these columns are NULL) can be backfilled from their stored URLs via `POST /ingestion/backfill-reference-keys`.
+- Serve Reviewdoo over HTTPS in production. Gemini keys are submitted through the authenticated API and must not cross the network in plain text.
+- Keep `ENCRYPTION_KEY` out of database backups. Anyone holding both the database and `ENCRYPTION_KEY` can decrypt stored Gemini keys and SMTP passwords.
+- Rotating `ENCRYPTION_KEY` invalidates every stored key and key fingerprint. Re-add Gemini keys (and re-save the SMTP password) after rotating.
 
 ## MCP Server
 
-Reviewdoo exposes a Model Context Protocol server at `POST /mcp` that AI IDEs (Antigravity, Codex, Kiro, Claude Desktop with remote support) can register as a tool source. The endpoint is **open and unauthenticated** — operators should restrict network access to `/mcp` if the backend is exposed to the public internet (firewall, VPN, reverse proxy, etc.).
+Reviewdoo exposes a Model Context Protocol server at `POST /mcp` that AI IDEs (Antigravity, Codex, Kiro, Claude Desktop with remote support) can register as a tool source. The endpoint is **open and unauthenticated**. Operators should restrict network access to `/mcp` if the backend is exposed to the public internet (firewall, VPN, reverse proxy, etc.).
 
 Two tools are registered:
 
 | Tool | Purpose |
 |------|---------|
-| `list_guideline_tags` | Returns every tag in the system with a count of guidelines per tag. Pass no arguments. |
-| `get_guidelines_by_tags` | Returns the guidelines associated with the requested tag names (logical OR, deduplicated). Accepts `{ "tags": ["javascript", "general"] }`. Pass `__untagged__` to retrieve guidelines with no tags. |
+| `init` | Entry point for a pre-submit self-check. Takes no arguments and returns the team's step-by-step self-check instructions (editable in App Settings). |
+| `get_review_checklists` | Returns the checklist items relevant to a set of changed files, matched by language and file pattern. Accepts `{ "files": ["src/app.ts"] }`, plus optional `languages` and `limit` (default 50). |
 
 The transport is the SDK's [Streamable HTTP transport](https://modelcontextprotocol.io/specification/draft/basic/transports#streamable-http) in stateless mode. Only `POST` is accepted; other methods return `405`.
 
@@ -255,28 +214,20 @@ curl -X POST http://localhost:3000/mcp \
   -H 'Accept: application/json, text/event-stream' \
   -d '{"jsonrpc":"2.0","method":"tools/list","id":1}'
 
-# Call list_guideline_tags
+# Call get_review_checklists
 curl -X POST http://localhost:3000/mcp \
   -H 'Content-Type: application/json' \
   -H 'Accept: application/json, text/event-stream' \
-  -d '{"jsonrpc":"2.0","method":"tools/call","params":{"name":"list_guideline_tags","arguments":{}},"id":2}'
+  -d '{"jsonrpc":"2.0","method":"tools/call","params":{"name":"get_review_checklists","arguments":{"files":["src/app.ts"]}},"id":2}'
 ```
 
 The response is sent as Server-Sent Events; the JSON-RPC payload is in the `data:` line.
 
 For more on the MCP TypeScript SDK and the protocol, see the [official MCP documentation](https://modelcontextprotocol.io/) and the [SDK repository](https://github.com/modelcontextprotocol/typescript-sdk).
 
-### Known follow-up: MCP retrieval for review checklists
-
-The MCP server today serves only **guidelines** (via `list_guideline_tags` and `get_guidelines_by_tags`). It does not yet expose `ReviewChecklist` rows over MCP — AI IDEs that want checklist data still go through the JWT-authenticated REST endpoints under `/api/v1/review-checklists/*`.
-
-A future "MCP retrieval for review checklists" tool would let IDEs fetch the relevant checklists for an open diff (filtered by language, file pattern, or category) and is **explicitly out of scope** for the [review-checklist-pipeline spec](../.kiro/specs/review-checklist-pipeline). The data model and embeddings produced by the ingestion pipeline (`ReviewChecklist` rows, `ReviewChecklistEmbedding` vectors, `Reference` rows) are deliberately structured so this future tool can be wired up by issuing the same cosine-distance query the existing semantic-search endpoint already uses, with no schema changes.
-
-The blocker for shipping that tool is the auth model rather than the retrieval logic: a per-IDE retrieval flow likely needs a user-scoped API key on the MCP server so the caller's own embedding `AIModelConfig` can embed the diff. Designing that auth model is a separate effort.
-
 ## Database
 
-The backend uses PostgreSQL with the pgvector extension via Prisma ORM.
+The backend uses PostgreSQL with the pgvector extension (≥ 0.5.0, for the HNSW index) via Prisma ORM.
 
 ### Migrations
 
@@ -284,7 +235,8 @@ The backend uses PostgreSQL with the pgvector extension via Prisma ORM.
 # Create and apply a new migration
 npx prisma migrate dev --name <migration-name>
 
-# Apply migrations in production
+# Apply migrations in production (run keys:carry-over first, see Upgrading)
+npm run keys:carry-over
 npx prisma migrate deploy
 
 # Reset database (destructive)
@@ -297,11 +249,10 @@ npx prisma migrate reset
 npm run prisma:seed
 ```
 
-The seed script creates:
+The seed is idempotent and makes no network calls. It creates:
 - Default admin user (`admin@example.com` / `admin123`)
 - 2 sample member users
-- 5+ sample checklist items with references
-- 2 guideline sets with 3+ guidelines each
-- 2 sample authors
-- Sample ingestion logs
-- Sample AI model configurations
+- Default categories
+- Default app settings
+
+It creates no Gemini keys; add them on the AI Keys page.
