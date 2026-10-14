@@ -1,6 +1,6 @@
 import { PrismaClient, Prisma } from '@prisma/client';
 import { EMBEDDING_MODEL } from '../config/embedding.js';
-import { embedQuery, isValidVector, writeChecklistEmbedding } from './embeddingService.js';
+import { embedQuery } from './embeddingService.js';
 import { requestRun } from './indexer.js';
 import { NotFoundError } from '../utils/errors.js';
 
@@ -319,8 +319,12 @@ export async function semanticSearch(query: string, params: SemanticSearchParams
 
 // --- Export/Import operations ---
 
-/** Export file format version. v2 adds `embeddingModel`; v1 vectors carry no model and are ignored on import. */
-export const EXPORT_FORMAT_VERSION = 2;
+/**
+ * Export file format version. v3 drops pre-computed embeddings: imported
+ * checklists are re-embedded by the Indexer. Any `embedding`/`embeddingModel`
+ * fields in older (v1/v2) files are ignored on import.
+ */
+export const EXPORT_FORMAT_VERSION = 3;
 
 interface ExportedReviewChecklist {
   description: string;
@@ -330,10 +334,6 @@ interface ExportedReviewChecklist {
   languages: string[];
   filePatterns: string[];
   references: Array<{ url: string; description?: string | null }>;
-  /** Pre-computed vector; present only for Current_Embeddings. */
-  embedding?: number[];
-  /** Model that produced `embedding`; present only when `embedding` is. */
-  embeddingModel?: string;
 }
 
 /** Import items are untrusted, so the supplied vector and model are checked before use. */
@@ -345,8 +345,6 @@ export interface ImportedReviewChecklist {
   languages: string[];
   filePatterns: string[];
   references?: Array<{ url: string; description?: string | null }>;
-  embedding?: unknown;
-  embeddingModel?: unknown;
 }
 
 export async function exportReviewChecklists(): Promise<ExportedReviewChecklist[]> {
@@ -355,43 +353,22 @@ export async function exportReviewChecklists(): Promise<ExportedReviewChecklist[
     orderBy: { createdAt: 'asc' },
   });
 
-  // Only Current_Embeddings are exported; stale vectors would be ignored on import anyway.
-  const embeddings = await prisma.$queryRaw<Array<{ reviewChecklistId: string; vector: string }>>`
-    SELECT "reviewChecklistId", vector::text AS vector
-    FROM "ReviewChecklistEmbedding"
-    WHERE model = ${EMBEDDING_MODEL}`;
-
-  const embeddingMap = new Map<string, number[]>();
-  for (const row of embeddings) {
-    // vector::text returns "[0.1,0.2,...]"
-    const nums = row.vector
-      .replace(/^\[/, '')
-      .replace(/\]$/, '')
-      .split(',')
-      .map(Number);
-    if (isValidVector(nums)) embeddingMap.set(row.reviewChecklistId, nums);
-  }
-
-  return checklists.map((c) => {
-    const embedding = embeddingMap.get(c.id);
-    return {
-      description: c.description,
-      severity: c.severity,
-      scope: c.scope,
-      category: c.category?.name ?? null,
-      languages: c.languages,
-      filePatterns: c.filePatterns,
-      references: c.references.map((r) => ({ url: r.url, description: r.description })),
-      ...(embedding ? { embedding, embeddingModel: EMBEDDING_MODEL } : {}),
-    };
-  });
+  // Embeddings are not exported: the Indexer re-embeds every item on import.
+  return checklists.map((c) => ({
+    description: c.description,
+    severity: c.severity,
+    scope: c.scope,
+    category: c.category?.name ?? null,
+    languages: c.languages,
+    filePatterns: c.filePatterns,
+    references: c.references.map((r) => ({ url: r.url, description: r.description })),
+  }));
 }
 
 /**
- * Imports checklists with no Gemini call (Req 8.1). Each item is created in its
- * own transaction. A supplied vector is stored in the same transaction only when
- * it is a Valid_Vector from the current Embedding_Model; otherwise it is ignored
- * (7.8) and the Indexer embeds the item after the loop (8.2).
+ * Imports checklists with no Gemini call. Each item is created in its own
+ * transaction; the Indexer embeds every imported item in the background after
+ * the loop. Any embedding fields in older export files are ignored.
  */
 export async function importReviewChecklists(
   data: ImportedReviewChecklist[],
@@ -439,10 +416,7 @@ export async function importReviewChecklists(
               : undefined,
           },
         });
-
-        if (item.embeddingModel === EMBEDDING_MODEL && isValidVector(item.embedding)) {
-          await writeChecklistEmbedding(tx, checklist.id, item.embedding, EMBEDDING_MODEL);
-        }
+        return checklist;
       });
 
       imported++;
