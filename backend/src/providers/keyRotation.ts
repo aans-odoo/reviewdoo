@@ -202,8 +202,15 @@ async function tryKey<T>(key: CandidateKey, call: (apiKey: string) => Promise<T>
  * - `AIKeysBusyError` when every remaining Active key is Cooling_Down (6.5).
  * - the last `GeminiError` when failover is exhausted, or immediately for
  *   `unexpected_response` and any non-Gemini error.
+ *
+ * `usedById` is the id of the User on whose behalf the call runs, recorded as
+ * the key's `lastUsedById` on success. Pass `null` for a guest/unauthenticated
+ * caller or a background job (e.g. the Indexer); it renders as "Guest".
  */
-export async function withPoolKey<T>(call: (apiKey: string) => Promise<T>): Promise<T> {
+export async function withPoolKey<T>(
+  call: (apiKey: string) => Promise<T>,
+  usedById: string | null = null,
+): Promise<T> {
   const keys = await loadActiveKeys();
   if (keys.length === 0) {
     throw new AINotConfiguredError();
@@ -234,7 +241,7 @@ export async function withPoolKey<T>(call: (apiKey: string) => Promise<T>): Prom
       backgroundWrite(
         prisma.geminiPoolKey.updateMany({
           where: { id: key.id },
-          data: { lastUsedAt: new Date() },
+          data: { lastUsedAt: new Date(), lastUsedById: usedById },
         }),
         'lastUsedAt',
       );

@@ -66,6 +66,8 @@ interface ListParams {
 interface SemanticSearchParams {
   limit?: number;
   excludeId?: string;
+  /** Id of the user running the search; recorded as the key's last user. */
+  usedById?: string | null;
 }
 
 /**
@@ -272,7 +274,7 @@ export async function removeReference(referenceId: string) {
 export async function semanticSearch(query: string, params: SemanticSearchParams = {}) {
   const limit = params.limit ?? 10;
 
-  const vector = await embedQuery(query);
+  const vector = await embedQuery(query, params.usedById ?? null);
   const vectorStr = `[${vector.join(',')}]`;
 
   const queryParams: unknown[] = [vectorStr, EMBEDDING_MODEL];

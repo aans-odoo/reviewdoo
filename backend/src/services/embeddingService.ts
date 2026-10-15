@@ -45,21 +45,31 @@ function toNormalisedVector(values: unknown): number[] {
   return normalised;
 }
 
-async function embedWithRotation(text: string, kind: EmbedKind): Promise<number[]> {
+async function embedWithRotation(
+  text: string,
+  kind: EmbedKind,
+  usedById: string | null,
+): Promise<number[]> {
   assertNonEmpty(text);
   const body = buildEmbedRequest(text, kind);
-  const values = await withPoolKey((apiKey) => embedContent(apiKey, body));
+  const values = await withPoolKey((apiKey) => embedContent(apiKey, body), usedById);
   return toNormalisedVector(values);
 }
 
-/** Document formatting (RETRIEVAL_DOCUMENT): Review_Checklist descriptions. */
-export async function embedDocument(text: string): Promise<number[]> {
-  return embedWithRotation(text, 'document');
+/**
+ * Document formatting (RETRIEVAL_DOCUMENT): Review_Checklist descriptions.
+ * `usedById` records who triggered the embed on the key (null = guest/Indexer).
+ */
+export async function embedDocument(text: string, usedById: string | null = null): Promise<number[]> {
+  return embedWithRotation(text, 'document', usedById);
 }
 
-/** Query formatting (RETRIEVAL_QUERY): search text, duplicate checks, retrieval input. */
-export async function embedQuery(text: string): Promise<number[]> {
-  return embedWithRotation(text, 'query');
+/**
+ * Query formatting (RETRIEVAL_QUERY): search text, duplicate checks, retrieval input.
+ * `usedById` records who triggered the embed on the key (null = guest).
+ */
+export async function embedQuery(text: string, usedById: string | null = null): Promise<number[]> {
+  return embedWithRotation(text, 'query', usedById);
 }
 
 /**

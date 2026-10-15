@@ -29,7 +29,8 @@ model User {
   createdAt           DateTime  @default(now())
   updatedAt           DateTime  @updatedAt
 
-  geminiPoolKeys          GeminiPoolKey[]
+  geminiPoolKeys          GeminiPoolKey[]   @relation("GeminiPoolKeyOwner")
+  lastUsedGeminiPoolKeys  GeminiPoolKey[]   @relation("GeminiPoolKeyLastUsedBy")
   createdReviewChecklists ReviewChecklist[] @relation("ReviewChecklistCreatedBy")
   updatedReviewChecklists ReviewChecklist[] @relation("ReviewChecklistUpdatedBy")
 
@@ -125,8 +126,13 @@ model GeminiPoolKey {
   keyFingerprint    String                  @unique
   status            GeminiKeyStatus         @default(active)
   ownerId           String
-  owner             User                    @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  owner             User                    @relation("GeminiPoolKeyOwner", fields: [ownerId], references: [id], onDelete: Cascade)
   lastUsedAt        DateTime?
+  /// Who last used this key. NULL = a guest/unauthenticated caller (e.g. the
+  /// MCP retrieval endpoint) or the background Indexer; the UI renders those as
+  /// "Guest". SetNull so deleting a user keeps the key but drops the link.
+  lastUsedById      String?
+  lastUsedBy        User?                   @relation("GeminiPoolKeyLastUsedBy", fields: [lastUsedById], references: [id], onDelete: SetNull)
   lastErrorCategory GeminiKeyErrorCategory?
   lastErrorAt       DateTime?
   /// "added time"
@@ -134,6 +140,7 @@ model GeminiPoolKey {
   updatedAt         DateTime                @updatedAt
 
   @@index([ownerId])
+  @@index([lastUsedById])
   @@index([status])
 }
 

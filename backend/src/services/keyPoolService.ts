@@ -41,16 +41,21 @@ const DUPLICATE_KEY_MESSAGE = 'This key is already in the pool';
 /** The caller as set on `req.user` by the auth middleware. */
 type Actor = Pick<UserInfo, 'id' | 'role'>;
 
-type OwnerFields = { id: string; name: string; email: string; avatarUrl: string };
+type UserFields = { id: string; name: string; email: string; avatarUrl: string };
 
-const ownerSelect = { id: true, name: true, email: true, avatarUrl: true } as const;
+const userSelect = { id: true, name: true, email: true, avatarUrl: true } as const;
 
 // ---------------------------------------------------------------------------
 // Serialization
 // ---------------------------------------------------------------------------
 
-/** The only Pool_Key serializer. Excludes `encryptedKey` and `keyFingerprint` (11.3). */
-function toView(key: GeminiPoolKey): PoolKeyView {
+/**
+ * The only Pool_Key serializer. Excludes `encryptedKey` and `keyFingerprint` (11.3).
+ * `lastUsedBy` is the user who last used the key, or `null` for a guest/Indexer
+ * use (the UI renders null as "Guest"). It is only populated when the caller
+ * loaded the `lastUsedBy` relation; otherwise it serializes as null.
+ */
+function toView(key: GeminiPoolKey & { lastUsedBy?: UserFields | null }): PoolKeyView {
   const cooling = coolingDownUntil(key.id);
   return {
     id: key.id,
@@ -58,13 +63,16 @@ function toView(key: GeminiPoolKey): PoolKeyView {
     status: key.status,
     createdAt: key.createdAt.toISOString(),
     lastUsedAt: key.lastUsedAt ? key.lastUsedAt.toISOString() : null,
+    lastUsedBy: key.lastUsedBy ? { ...key.lastUsedBy } : null,
     lastErrorCategory: key.lastErrorCategory,
     lastErrorAt: key.lastErrorAt ? key.lastErrorAt.toISOString() : null,
     coolingDownUntil: cooling ? cooling.toISOString() : null,
   };
 }
 
-function toAdminView(key: GeminiPoolKey & { owner: OwnerFields }): PoolKeyAdminView {
+function toAdminView(
+  key: GeminiPoolKey & { owner: UserFields; lastUsedBy: UserFields | null },
+): PoolKeyAdminView {
   const { id, name, email, avatarUrl } = key.owner;
   return { ...toView(key), owner: { id, name, email, avatarUrl } };
 }
@@ -149,7 +157,11 @@ export async function listKeys(actor: Actor): Promise<{
 
   const [active, mine] = await Promise.all([
     hasActiveKey(),
-    prisma.geminiPoolKey.findMany({ where: { ownerId: actor.id }, orderBy }),
+    prisma.geminiPoolKey.findMany({
+      where: { ownerId: actor.id },
+      include: { lastUsedBy: { select: userSelect } },
+      orderBy,
+    }),
   ]);
 
   const result: { hasActiveKey: boolean; myKeys: PoolKeyView[]; allKeys?: PoolKeyAdminView[] } = {
@@ -159,7 +171,10 @@ export async function listKeys(actor: Actor): Promise<{
 
   if (actor.role === 'admin') {
     const all = await prisma.geminiPoolKey.findMany({
-      include: { owner: { select: ownerSelect } },
+      include: {
+        owner: { select: userSelect },
+        lastUsedBy: { select: userSelect },
+      },
       orderBy,
     });
     result.allKeys = all.map(toAdminView);
@@ -309,7 +324,10 @@ export async function recheckKey(
   }
 
   // Re-read: the key may have been removed while Gemini was answering.
-  const updated = await prisma.geminiPoolKey.findUnique({ where: { id: keyId } });
+  const updated = await prisma.geminiPoolKey.findUnique({
+    where: { id: keyId },
+    include: { lastUsedBy: { select: userSelect } },
+  });
   if (!updated) {
     throw new NotFoundError('Key not found');
   }
