@@ -308,13 +308,14 @@ export async function semanticSearch(query: string, params: SemanticSearchParams
       id: string;
       description: string;
       severity: string;
+      scope: string;
       category: string | null;
       languages: string[];
       filePatterns: string[];
       similarity: number;
     }>
   >(
-    `SELECT rc.id, rc.description, rc.severity, cat.name as category, rc.languages, rc."filePatterns",
+    `SELECT rc.id, rc.description, rc.severity, rc.scope, cat.name as category, rc.languages, rc."filePatterns",
             1 - (e.vector <=> $1::vector(768)) as similarity
      FROM "ReviewChecklistEmbedding" e
      JOIN "ReviewChecklist" rc ON rc.id = e."reviewChecklistId"
@@ -329,6 +330,7 @@ export async function semanticSearch(query: string, params: SemanticSearchParams
     id: r.id,
     description: r.description,
     severity: r.severity,
+    scope: r.scope,
     category: r.category,
     languages: r.languages,
     filePatterns: r.filePatterns,
