@@ -45,6 +45,25 @@ interface CandidateKey {
   createdAt: Date;
 }
 
+/**
+ * Who a pool-key call runs on behalf of, recorded as the key's last user:
+ *   - `{ id }`  — a signed-in user (stored as `lastUsedById`, kind `user`).
+ *   - `'guest'` — an unauthenticated caller (e.g. the MCP retrieval endpoint).
+ *   - `'system'`— a background job with no user (e.g. the Indexer).
+ */
+export type KeyUser = { id: string } | 'guest' | 'system';
+
+/** Map a `KeyUser` to the `lastUsedBy*` columns persisted on success. */
+function lastUsedColumns(usedBy: KeyUser): {
+  lastUsedById: string | null;
+  lastUsedByKind: 'user' | 'guest' | 'system';
+} {
+  if (typeof usedBy === 'object') {
+    return { lastUsedById: usedBy.id, lastUsedByKind: 'user' };
+  }
+  return { lastUsedById: null, lastUsedByKind: usedBy };
+}
+
 /** keyId → epoch ms until which the key is Cooling_Down. */
 const cooldownUntil = new Map<string, number>();
 
@@ -203,13 +222,13 @@ async function tryKey<T>(key: CandidateKey, call: (apiKey: string) => Promise<T>
  * - the last `GeminiError` when failover is exhausted, or immediately for
  *   `unexpected_response` and any non-Gemini error.
  *
- * `usedById` is the id of the User on whose behalf the call runs, recorded as
- * the key's `lastUsedById` on success. Pass `null` for a guest/unauthenticated
- * caller or a background job (e.g. the Indexer); it renders as "Guest".
+ * `usedBy` is who the call runs on behalf of, recorded on the key on success:
+ * a `{ id }` user, a `'guest'` (unauthenticated caller), or `'system'` (a
+ * background job such as the Indexer). Defaults to `'guest'`.
  */
 export async function withPoolKey<T>(
   call: (apiKey: string) => Promise<T>,
-  usedById: string | null = null,
+  usedBy: KeyUser = 'guest',
 ): Promise<T> {
   const keys = await loadActiveKeys();
   if (keys.length === 0) {
@@ -241,7 +260,7 @@ export async function withPoolKey<T>(
       backgroundWrite(
         prisma.geminiPoolKey.updateMany({
           where: { id: key.id },
-          data: { lastUsedAt: new Date(), lastUsedById: usedById },
+          data: { lastUsedAt: new Date(), ...lastUsedColumns(usedBy) },
         }),
         'lastUsedAt',
       );

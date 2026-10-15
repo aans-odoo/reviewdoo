@@ -64,6 +64,12 @@ function toView(key: GeminiPoolKey & { lastUsedBy?: UserFields | null }): PoolKe
     createdAt: key.createdAt.toISOString(),
     lastUsedAt: key.lastUsedAt ? key.lastUsedAt.toISOString() : null,
     lastUsedBy: key.lastUsedBy ? { ...key.lastUsedBy } : null,
+    // Legacy rows (NULL kind) are treated as `guest`.
+    lastUsedByKind: key.lastUsedAt
+      ? key.lastUsedById
+        ? 'user'
+        : (key.lastUsedByKind ?? 'guest')
+      : null,
     lastErrorCategory: key.lastErrorCategory,
     lastErrorAt: key.lastErrorAt ? key.lastErrorAt.toISOString() : null,
     coolingDownUntil: cooling ? cooling.toISOString() : null,

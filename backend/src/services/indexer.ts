@@ -119,7 +119,7 @@ async function runOnce(): Promise<void> {
     if (!item || item.embedding?.model === EMBEDDING_MODEL) continue;
 
     try {
-      const vector = await embedDocument(item.description);
+      const vector = await embedDocument(item.description, 'system');
       // Guarded write: dropped (false) if the description changed meanwhile;
       // that edit has already queued its own run.
       await writeChecklistEmbedding(prisma, id, vector, EMBEDDING_MODEL, item.description);

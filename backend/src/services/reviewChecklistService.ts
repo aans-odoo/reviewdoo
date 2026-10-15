@@ -291,7 +291,7 @@ export async function removeReference(referenceId: string) {
 export async function semanticSearch(query: string, params: SemanticSearchParams = {}) {
   const limit = params.limit ?? 10;
 
-  const vector = await embedQuery(query, params.usedById ?? null);
+  const vector = await embedQuery(query, params.usedById ? { id: params.usedById } : 'guest');
   const vectorStr = `[${vector.join(',')}]`;
 
   const queryParams: unknown[] = [vectorStr, EMBEDDING_MODEL];

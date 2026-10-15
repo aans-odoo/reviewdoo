@@ -1,7 +1,7 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { EMBEDDING_DIMENSION, EMBEDDING_MODEL, buildEmbedRequest, type EmbedKind } from '../config/embedding.js';
 import { embedContent } from '../providers/geminiClient.js';
-import { withPoolKey } from '../providers/keyRotation.js';
+import { withPoolKey, type KeyUser } from '../providers/keyRotation.js';
 import { EmptyEmbeddingInputError, InvalidVectorError } from '../utils/errors.js';
 
 /**
@@ -48,28 +48,28 @@ function toNormalisedVector(values: unknown): number[] {
 async function embedWithRotation(
   text: string,
   kind: EmbedKind,
-  usedById: string | null,
+  usedBy: KeyUser,
 ): Promise<number[]> {
   assertNonEmpty(text);
   const body = buildEmbedRequest(text, kind);
-  const values = await withPoolKey((apiKey) => embedContent(apiKey, body), usedById);
+  const values = await withPoolKey((apiKey) => embedContent(apiKey, body), usedBy);
   return toNormalisedVector(values);
 }
 
 /**
  * Document formatting (RETRIEVAL_DOCUMENT): Review_Checklist descriptions.
- * `usedById` records who triggered the embed on the key (null = guest/Indexer).
+ * Defaults to `'system'` since the only caller is the background Indexer.
  */
-export async function embedDocument(text: string, usedById: string | null = null): Promise<number[]> {
-  return embedWithRotation(text, 'document', usedById);
+export async function embedDocument(text: string, usedBy: KeyUser = 'system'): Promise<number[]> {
+  return embedWithRotation(text, 'document', usedBy);
 }
 
 /**
  * Query formatting (RETRIEVAL_QUERY): search text, duplicate checks, retrieval input.
- * `usedById` records who triggered the embed on the key (null = guest).
+ * Defaults to `'guest'`; pass `{ id }` for a signed-in user.
  */
-export async function embedQuery(text: string, usedById: string | null = null): Promise<number[]> {
-  return embedWithRotation(text, 'query', usedById);
+export async function embedQuery(text: string, usedBy: KeyUser = 'guest'): Promise<number[]> {
+  return embedWithRotation(text, 'query', usedBy);
 }
 
 /**

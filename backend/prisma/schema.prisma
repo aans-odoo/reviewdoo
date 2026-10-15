@@ -114,6 +114,16 @@ enum GeminiKeyErrorCategory {
   unexpected_response
 }
 
+/// Who last used a pool key, when it is not a registered `User`.
+///   - `user`   — a signed-in user; `lastUsedById` points at them.
+///   - `guest`  — an unauthenticated caller (e.g. the MCP retrieval endpoint).
+///   - `system` — a background job with no user (e.g. the Indexer).
+enum GeminiKeyActorKind {
+  user
+  guest
+  system
+}
+
 /// A Gemini API key contributed to the shared pool. Cooldown-until is held in
 /// memory by keyRotation, not persisted.
 model GeminiPoolKey {
@@ -128,11 +138,13 @@ model GeminiPoolKey {
   ownerId           String
   owner             User                    @relation("GeminiPoolKeyOwner", fields: [ownerId], references: [id], onDelete: Cascade)
   lastUsedAt        DateTime?
-  /// Who last used this key. NULL = a guest/unauthenticated caller (e.g. the
-  /// MCP retrieval endpoint) or the background Indexer; the UI renders those as
-  /// "Guest". SetNull so deleting a user keeps the key but drops the link.
+  /// Who last used this key. `lastUsedById` is set only for a registered user
+  /// (SetNull so deleting the user keeps the key but drops the link).
+  /// `lastUsedByKind` disambiguates the no-user cases: `guest` vs `system`.
+  /// Legacy rows (NULL kind) are treated as `guest`.
   lastUsedById      String?
   lastUsedBy        User?                   @relation("GeminiPoolKeyLastUsedBy", fields: [lastUsedById], references: [id], onDelete: SetNull)
+  lastUsedByKind    GeminiKeyActorKind?
   lastErrorCategory GeminiKeyErrorCategory?
   lastErrorAt       DateTime?
   /// "added time"
