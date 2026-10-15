@@ -61,7 +61,17 @@ interface ListParams {
   severity?: string;
   fileType?: string;
   search?: string;
+  sortBy?: string;
+  sortOrder?: 'asc' | 'desc';
 }
+
+/** Columns the list endpoint is allowed to sort by, mapped to a Prisma orderBy. */
+const SORTABLE_COLUMNS: Record<string, (dir: 'asc' | 'desc') => Prisma.ReviewChecklistOrderByWithRelationInput> = {
+  severity: (dir) => ({ severity: dir }),
+  // Category is a relation; order by its name. Nulls are placed last so the
+  // "—" rows don't crowd the top on an ascending sort.
+  category: (dir) => ({ category: { name: dir } }),
+};
 
 interface SemanticSearchParams {
   limit?: number;
@@ -199,12 +209,19 @@ export async function list(params: ListParams) {
     where.description = { contains: params.search, mode: 'insensitive' };
   }
 
+  // Default ordering is newest-first; a valid sortBy switches to that column.
+  const sortDir: 'asc' | 'desc' = params.sortOrder === 'asc' ? 'asc' : 'desc';
+  const sortBuilder = params.sortBy ? SORTABLE_COLUMNS[params.sortBy] : undefined;
+  const orderBy: Prisma.ReviewChecklistOrderByWithRelationInput = sortBuilder
+    ? sortBuilder(sortDir)
+    : { createdAt: 'desc' };
+
   const [items, total] = await Promise.all([
     prisma.reviewChecklist.findMany({
       where,
       skip,
       take: pageSize,
-      orderBy: { createdAt: 'desc' },
+      orderBy,
       include: {
         category: true,
         _count: { select: { references: true } },

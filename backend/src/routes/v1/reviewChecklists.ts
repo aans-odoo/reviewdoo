@@ -130,8 +130,10 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
     const severity = req.query.severity as string | undefined;
     const fileType = req.query.fileType as string | undefined;
     const search = req.query.search as string | undefined;
+    const sortBy = req.query.sortBy as string | undefined;
+    const sortOrder = req.query.sortOrder === 'asc' ? 'asc' : req.query.sortOrder === 'desc' ? 'desc' : undefined;
 
-    const result = await list({ page, pageSize, language, category, severity, fileType, search });
+    const result = await list({ page, pageSize, language, category, severity, fileType, search, sortBy, sortOrder });
     res.json(result);
   } catch (err) {
     next(err);
