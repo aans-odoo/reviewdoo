@@ -125,6 +125,8 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const page = req.query.page ? Number(req.query.page) : undefined;
     const pageSize = req.query.pageSize ? Number(req.query.pageSize) : undefined;
+    const offset = req.query.offset !== undefined ? Number(req.query.offset) : undefined;
+    const limit = req.query.limit !== undefined ? Number(req.query.limit) : undefined;
     const language = req.query.language as string | undefined;
     const category = req.query.category as string | undefined;
     const severity = req.query.severity as string | undefined;
@@ -133,7 +135,19 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
     const sortBy = req.query.sortBy as string | undefined;
     const sortOrder = req.query.sortOrder === 'asc' ? 'asc' : req.query.sortOrder === 'desc' ? 'desc' : undefined;
 
-    const result = await list({ page, pageSize, language, category, severity, fileType, search, sortBy, sortOrder });
+    const result = await list({
+      page,
+      pageSize,
+      offset: Number.isFinite(offset) ? offset : undefined,
+      limit: Number.isFinite(limit) ? limit : undefined,
+      language,
+      category,
+      severity,
+      fileType,
+      search,
+      sortBy,
+      sortOrder,
+    });
     res.json(result);
   } catch (err) {
     next(err);

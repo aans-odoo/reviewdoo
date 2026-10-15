@@ -56,6 +56,10 @@ interface UpdateReviewChecklistInput {
 interface ListParams {
   page?: number;
   pageSize?: number;
+  /** 0-indexed start offset. When provided (with `limit`), takes precedence over page/pageSize. */
+  offset?: number;
+  /** Number of rows to return. Pairs with `offset` for arbitrary windows. */
+  limit?: number;
   language?: string;
   category?: string;
   severity?: string;
@@ -182,10 +186,31 @@ export async function getById(id: string) {
   return serialize(item);
 }
 
+// Upper bound on how many rows a single list request may return. Keeps an
+// arbitrarily large manual range (e.g. "1-100000") from pulling the whole
+// table in one shot.
+const MAX_LIST_LIMIT = 1000;
+
 export async function list(params: ListParams) {
-  const page = params.page ?? 1;
+  // Range mode: an explicit offset/limit window takes precedence over the
+  // page/pageSize model. We still return page/pageSize/totalPages below so
+  // existing callers keep working.
+  const rangeMode = params.offset != null || params.limit != null;
+
   const pageSize = params.pageSize ?? 20;
-  const skip = (page - 1) * pageSize;
+  let skip: number;
+  let take: number;
+
+  if (rangeMode) {
+    const rawOffset = Math.trunc(params.offset ?? 0);
+    const rawLimit = Math.trunc(params.limit ?? pageSize);
+    skip = Math.max(0, rawOffset);
+    take = Math.min(Math.max(1, rawLimit), MAX_LIST_LIMIT);
+  } else {
+    const page = params.page ?? 1;
+    skip = (page - 1) * pageSize;
+    take = pageSize;
+  }
 
   const where: Prisma.ReviewChecklistWhereInput = {};
 
@@ -220,7 +245,7 @@ export async function list(params: ListParams) {
     prisma.reviewChecklist.findMany({
       where,
       skip,
-      take: pageSize,
+      take,
       orderBy,
       include: {
         category: true,
@@ -248,9 +273,15 @@ export async function list(params: ListParams) {
       updatedAt: item.updatedAt,
     })),
     total,
-    page,
-    pageSize,
-    totalPages: Math.ceil(total / pageSize),
+    // Effective window actually used for the query. Lets range-mode callers
+    // render "showing X–Y of Z" without re-deriving it.
+    offset: skip,
+    limit: take,
+    // Page-model fields, kept for backward compatibility. In range mode they
+    // describe the window as if it were a page of size `take`.
+    page: take > 0 ? Math.floor(skip / take) + 1 : 1,
+    pageSize: take,
+    totalPages: Math.ceil(total / take),
   };
 }
 
