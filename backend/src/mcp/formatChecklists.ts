@@ -121,6 +121,10 @@ function appendSeverityGroup(
   lines.push('');
   for (const c of bucket) {
     const tags: string[] = [];
+    if (c.minVersion != null && c.maxVersion != null) {
+      tags.push(c.minVersion === c.maxVersion ? `Odoo ${c.minVersion} only` : `Odoo ${c.minVersion}–${c.maxVersion} inclusive`);
+    } else if (c.minVersion != null) tags.push(`Odoo ${c.minVersion}+`);
+    else if (c.maxVersion != null) tags.push(`Odoo ≤ ${c.maxVersion}`);
     if (c.category && c.category.trim()) tags.push(formatCategory(c.category));
     // Surface the review context so the caller knows *what* to check against:
     // the commit message, a code comment, or (for broad rules) that it applies

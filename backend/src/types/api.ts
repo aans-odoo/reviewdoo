@@ -121,6 +121,8 @@ export interface RankedChecklistItem {
   category: string | null;
   languages: string[];
   filePatterns: string[];
+  minVersion?: string | null;
+  maxVersion?: string | null;
   referenceCount: number;
   similarityScore: number;
 }

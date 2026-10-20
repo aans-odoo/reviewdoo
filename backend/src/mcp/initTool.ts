@@ -97,10 +97,39 @@ commit message separately:
 Use this raw output (no leading whitespace added by git) when evaluating any
 commit-message checklist item.
 
+## Odoo branch version scoping
+Before calling get_review_checklists, determine the Odoo branch version separately
+for each selected repository and reviewed ref. Versions are strings: "18.0",
+"19.0", "saas-19.1", "saas-19.2", "20.0", or "master" (unreleased development).
+Never convert master to a guessed release number or drop a SaaS minor version.
+Prefer the developer's explicit version, then an explicit PR target/base branch.
+Otherwise inspect the reviewed branch with \`git branch --show-current\`.
+Our feature branch convention is <version>-<branch-detail>-<empcode>:
+- saas-19.1-fix-form-aans → saas-19.1
+- 20.0-add-new-snippet-panj → 20.0
+- master-new-builder-ptpu → master
+Extract only a complete prefix at the START, followed by a hyphen or end of name:
+\`^(master|[1-9][0-9]{0,2}\\.0|saas-[1-9][0-9]{0,2}\\.[1-9][0-9]{0,2})(?:-|$)\`.
+Do not split at the first hyphen (saas itself contains one) or search for arbitrary
+numbers inside a branch name. For historical commits inspect the selected ref;
+never assume the current branch describes a detached or historical commit.
+If the prefix is unrecognized, inspect the configured upstream with
+\`git rev-parse --abbrev-ref --symbolic-full-name @{upstream}\`, removing only its
+known remote prefix before checking it. Missing upstreams are normal.
+If still unclear or evidence conflicts, ask using an interactive picker/input
+for the base branch version (examples: 19.0, saas-19.1, master), allowing a custom
+version and Unknown. Wait for the answer. Do not infer a branch from addon
+manifests or release.py alone: those may not distinguish master from a release.
+Pass the confirmed string, e.g. { "files": ["app.js"], "version": "saas-19.1" }.
+Fetch separately for repos on different versions. If the developer chooses Unknown,
+omit version; results include all ranges. Do not report a version-restricted
+violation until its applicability is verified. This version step supersedes any
+older numeric-version instructions in a saved workflow.
+
 ## 3. Fetch the relevant checklists
 Call \`get_review_checklists\` with the changed file paths from step 2:
-\`{ "files": [<changed file paths>] }\`. This returns only the checklist items
-that apply to those files — verify each against the diff.
+\`{ "files": [<changed file paths>], "version": "<confirmed branch version>" }\`. This returns only the checklist items
+that apply to those files and version — verify each against the diff. Omit version only when unknown.
 
 ## 4. Review the diff against the rules
 Before writing anything, evaluate the diff against every checklist

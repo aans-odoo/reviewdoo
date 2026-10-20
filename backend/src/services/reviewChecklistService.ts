@@ -2,7 +2,8 @@ import { PrismaClient, Prisma } from '@prisma/client';
 import { EMBEDDING_MODEL } from '../config/embedding.js';
 import { embedQuery } from './embeddingService.js';
 import { requestRun } from './indexer.js';
-import { NotFoundError } from '../utils/errors.js';
+import { validateVersionRange } from '../utils/checklistVersions.js';
+import { NotFoundError, ValidationError } from '../utils/errors.js';
 
 const prisma = new PrismaClient();
 
@@ -41,6 +42,8 @@ interface CreateReviewChecklistInput {
   category?: string | null;
   languages: string[];
   filePatterns: string[];
+  minVersion?: string | null;
+  maxVersion?: string | null;
   references?: Array<{ url: string; description?: string }>;
 }
 
@@ -51,6 +54,8 @@ interface UpdateReviewChecklistInput {
   category?: string | null;
   languages?: string[];
   filePatterns?: string[];
+  minVersion?: string | null;
+  maxVersion?: string | null;
 }
 
 interface ListParams {
@@ -97,6 +102,8 @@ export async function create(input: CreateReviewChecklistInput, userId: string) 
       category: categoryWrite(input.category),
       languages: input.languages,
       filePatterns: input.filePatterns,
+      minVersion: input.minVersion,
+      maxVersion: input.maxVersion,
       createdBy: { connect: { id: userId } },
       references: input.references?.length
         ? {
@@ -132,15 +139,23 @@ export async function update(id: string, input: UpdateReviewChecklistInput, user
   }
   if (input.languages !== undefined) data.languages = input.languages;
   if (input.filePatterns !== undefined) data.filePatterns = input.filePatterns;
+  if (input.minVersion !== undefined) data.minVersion = input.minVersion;
+  if (input.maxVersion !== undefined) data.maxVersion = input.maxVersion;
 
   const { updated, descriptionChanged } = await prisma.$transaction(async (tx) => {
     const existing = await tx.reviewChecklist.findUnique({
       where: { id },
-      select: { description: true },
+      select: { description: true, minVersion: true, maxVersion: true },
     });
     if (!existing) {
       throw new NotFoundError('Review checklist not found');
     }
+
+    const versionError = validateVersionRange({
+      minVersion: input.minVersion === undefined ? existing.minVersion : input.minVersion,
+      maxVersion: input.maxVersion === undefined ? existing.maxVersion : input.maxVersion,
+    });
+    if (versionError) throw new ValidationError(versionError);
 
     const changed =
       input.description !== undefined && input.description !== existing.description;
@@ -266,6 +281,8 @@ export async function list(params: ListParams) {
       category: item.category?.name ?? null,
       languages: item.languages,
       filePatterns: item.filePatterns,
+      minVersion: item.minVersion,
+      maxVersion: item.maxVersion,
       referenceCount: item._count.references,
       createdBy: item.createdBy,
       updatedBy: item.updatedBy,
@@ -343,10 +360,12 @@ export async function semanticSearch(query: string, params: SemanticSearchParams
       category: string | null;
       languages: string[];
       filePatterns: string[];
+      minVersion?: string | null;
+      maxVersion?: string | null;
       similarity: number;
     }>
   >(
-    `SELECT rc.id, rc.description, rc.severity, rc.scope, cat.name as category, rc.languages, rc."filePatterns",
+    `SELECT rc.id, rc.description, rc.severity, rc.scope, cat.name as category, rc.languages, rc."filePatterns", rc."minVersion", rc."maxVersion",
             1 - (e.vector <=> $1::vector(768)) as similarity
      FROM "ReviewChecklistEmbedding" e
      JOIN "ReviewChecklist" rc ON rc.id = e."reviewChecklistId"
@@ -365,6 +384,8 @@ export async function semanticSearch(query: string, params: SemanticSearchParams
     category: r.category,
     languages: r.languages,
     filePatterns: r.filePatterns,
+    minVersion: r.minVersion,
+    maxVersion: r.maxVersion,
     similarityScore: Number(r.similarity),
   }));
 }
@@ -385,6 +406,8 @@ interface ExportedReviewChecklist {
   category: string | null;
   languages: string[];
   filePatterns: string[];
+  minVersion?: string | null;
+  maxVersion?: string | null;
   references: Array<{ url: string; description?: string | null }>;
 }
 
@@ -396,6 +419,8 @@ export interface ImportedReviewChecklist {
   category?: string | null;
   languages: string[];
   filePatterns: string[];
+  minVersion?: string | null;
+  maxVersion?: string | null;
   references?: Array<{ url: string; description?: string | null }>;
 }
 
@@ -413,6 +438,8 @@ export async function exportReviewChecklists(): Promise<ExportedReviewChecklist[
     category: c.category?.name ?? null,
     languages: c.languages,
     filePatterns: c.filePatterns,
+    minVersion: c.minVersion,
+    maxVersion: c.maxVersion,
     references: c.references.map((r) => ({ url: r.url, description: r.description })),
   }));
 }
@@ -457,6 +484,8 @@ export async function importReviewChecklists(
             category: categoryWrite(item.category),
             languages: item.languages ?? [],
             filePatterns: item.filePatterns ?? [],
+            minVersion: item.minVersion,
+            maxVersion: item.maxVersion,
             createdBy: { connect: { id: userId } },
             references: item.references?.length
               ? {

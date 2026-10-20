@@ -26,6 +26,8 @@
  * context that always surfaces. Mirrors the Prisma `ChecklistScope` enum, but
  * declared locally so this module stays free of any Prisma dependency.
  */
+import { compareVersions } from '../utils/checklistVersions.js';
+
 export type ChecklistScope = 'code' | 'commit_message' | 'comment' | 'general';
 
 /** A checklist as needed for matching. Mirrors the persisted shape loosely. */
@@ -37,6 +39,8 @@ export interface MatchableChecklist {
   scope: ChecklistScope;
   languages: string[];
   filePatterns: string[];
+  minVersion?: string | null;
+  maxVersion?: string | null;
   references: Array<{ url: string; description?: string | null }>;
 }
 
@@ -228,7 +232,8 @@ export function globMatch(pattern: string, filePath: string): boolean {
 export function matchChecklists(
   checklists: MatchableChecklist[],
   files: string[],
-  explicitLanguages: string[] = []
+  explicitLanguages: string[] = [],
+  version?: string
 ): MatchedChecklist[] {
   const fileLangs = detectLanguagesFromFiles(files);
   for (const lang of explicitLanguages) {
@@ -238,6 +243,10 @@ export function matchChecklists(
 
   const matched: MatchedChecklist[] = [];
   for (const checklist of checklists) {
+    if (version !== undefined && (
+      (checklist.minVersion != null && compareVersions(version, checklist.minVersion) < 0) ||
+      (checklist.maxVersion != null && compareVersions(version, checklist.maxVersion) > 0)
+    )) continue;
     // `commit_message` and `general` are genuinely file-independent: a commit
     // message exists for every review, and a general rule applies broadly. They
     // always surface regardless of the changed files.

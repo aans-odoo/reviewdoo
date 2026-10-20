@@ -73,6 +73,8 @@ model ReviewChecklist {
   category     Category?                 @relation(fields: [categoryId], references: [id], onDelete: SetNull)
   languages    String[]
   filePatterns String[]
+  minVersion   String?
+  maxVersion   String?
   createdById  String?
   createdBy    User?                     @relation("ReviewChecklistCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
   updatedById  String?

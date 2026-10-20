@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { versionFromBranch } from '../utils/checklistVersions.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import type { MatchedChecklist } from './checklistMatcher.js';
 import { formatChecklistsAsMarkdown } from './formatChecklists.js';
@@ -23,6 +24,11 @@ export const GetChecklistsInputSchema = z.object({
     )
     .min(1, 'at least one changed file is required')
     .max(2000, 'too many files'),
+  version: z.string().trim().min(1).max(255)
+    .refine(value => versionFromBranch(value) !== undefined, "Use an Odoo branch: 19.0, saas-19.1, master, or a feature branch prefixed with one")
+    .transform(value => versionFromBranch(value)!).optional().describe(
+    "Odoo branch, e.g. 19.0, saas-19.1 or master. Feature branches such as saas-19.1-fix-form-aans are also accepted. master sorts after all numbered releases. Inclusive version ranges apply to every scope. Omit only if unknown; then all matching rules are returned and version restrictions must be verified before reporting."
+  ),
   languages: z
     .array(z.string().trim().min(1).max(100))
     .max(50)
@@ -56,7 +62,8 @@ export interface GetChecklistsDeps {
   /** Returns the checklists relevant to the given changed files. */
   findChecklistsForFiles: (
     files: string[],
-    languages?: string[]
+    languages?: string[],
+    version?: string
   ) => Promise<MatchedChecklist[]>;
   /** Base URL of the Reviewdoo frontend, used to build links to checklist detail pages. */
   frontendUrl?: string;
@@ -81,7 +88,8 @@ export function makeGetChecklistsHandler(deps: GetChecklistsDeps) {
     try {
       const matched = await deps.findChecklistsForFiles(
         args.files,
-        args.languages
+        args.languages,
+        args.version
       );
       return {
         content: [

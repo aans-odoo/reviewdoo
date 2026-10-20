@@ -51,7 +51,8 @@ const SPECIFICITY_PRIORITY: Record<MatchReason, number> = {
  */
 export async function findChecklistsForFiles(
   files: string[],
-  languages: string[] = []
+  languages: string[] = [],
+  version?: string
 ): Promise<MatchedChecklist[]> {
   const rows = await prisma.reviewChecklist.findMany({
     include: {
@@ -68,10 +69,12 @@ export async function findChecklistsForFiles(
     scope: row.scope,
     languages: row.languages,
     filePatterns: row.filePatterns,
+    minVersion: row.minVersion,
+    maxVersion: row.maxVersion,
     references: row.references,
   }));
 
-  const matched = matchChecklists(candidates, files, languages);
+  const matched = matchChecklists(candidates, files, languages, version);
 
   return matched.sort((a, b) => {
     const sevDiff = severityRank(a.severity) - severityRank(b.severity);

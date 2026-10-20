@@ -18,6 +18,8 @@ import { authMiddleware } from '../../middleware/auth.js';
 import { requireRole } from '../../middleware/requireRole.js';
 import { validateBody } from '../../middleware/validation.js';
 
+import { validateVersionRange } from '../../utils/checklistVersions.js';
+
 const router = Router();
 
 // --- Public routes (no authentication required) ---
@@ -53,6 +55,8 @@ const VALID_SCOPES = ['code', 'commit_message', 'comment', 'general'];
 function validateCreateBody(body: unknown): string | null {
   const b = body as Record<string, unknown>;
   if (!b) return 'Request body is required';
+  const versionError = validateVersionRange(b);
+  if (versionError) return versionError;
   if (typeof b.description !== 'string' || !b.description.trim()) return 'description is required';
   if (typeof b.severity !== 'string' || !b.severity.trim()) return 'severity is required';
   if (b.scope !== undefined && (typeof b.scope !== 'string' || !VALID_SCOPES.includes(b.scope)))
@@ -78,13 +82,15 @@ function validateCreateBody(body: unknown): string | null {
 function validateUpdateBody(body: unknown): string | null {
   const b = body as Record<string, unknown>;
   if (!b) return 'Request body is required';
+  const versionError = validateVersionRange(b);
+  if (versionError) return versionError;
   const hasField =
     b.description !== undefined ||
     b.severity !== undefined ||
     b.scope !== undefined ||
     b.category !== undefined ||
     b.languages !== undefined ||
-    b.filePatterns !== undefined;
+    b.filePatterns !== undefined || b.minVersion !== undefined || b.maxVersion !== undefined;
   if (!hasField) return 'At least one field must be provided for update';
   if (b.description !== undefined && (typeof b.description !== 'string' || !b.description.trim()))
     return 'description must be a non-empty string';
@@ -108,6 +114,8 @@ function validateUpdateBody(body: unknown): string | null {
 function validateReferenceBody(body: unknown): string | null {
   const b = body as Record<string, unknown>;
   if (!b) return 'Request body is required';
+  const versionError = validateVersionRange(b);
+  if (versionError) return versionError;
   if (typeof b.url !== 'string' || !b.url.trim()) return 'url is required';
   return null;
 }
@@ -115,6 +123,8 @@ function validateReferenceBody(body: unknown): string | null {
 function validateSemanticSearchBody(body: unknown): string | null {
   const b = body as Record<string, unknown>;
   if (!b) return 'Request body is required';
+  const versionError = validateVersionRange(b);
+  if (versionError) return versionError;
   if (typeof b.query !== 'string' || !b.query.trim()) return 'query is required';
   if (b.limit !== undefined && (typeof b.limit !== 'number' || b.limit < 1))
     return 'limit must be a positive number';
@@ -172,6 +182,11 @@ router.post('/import', requireRole('admin'), async (req: Request, res: Response,
     // Basic validation
     for (let i = 0; i < reviewChecklists.length; i++) {
       const c = reviewChecklists[i];
+      const versionError = c && validateVersionRange(c);
+      if (versionError) {
+        res.status(400).json({ error: { message: `reviewChecklists[${i}]: ${versionError}` } });
+        return;
+      }
       if (!c.description || typeof c.description !== 'string') {
         res.status(400).json({ error: { message: `reviewChecklists[${i}].description is required` } });
         return;
