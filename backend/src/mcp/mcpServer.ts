@@ -9,6 +9,64 @@ import { InitInputSchema, makeInitHandler } from './initTool.js';
 import { findChecklistsForFiles } from '../services/checklistMatchService.js';
 import { getInitPrompt } from '../services/appSettingsService.js';
 import { getConfig } from '../config/index.js';
+import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import { GUEST_ACTOR, logActivity } from '../services/activityService.js';
+
+/** Who is calling, used to attribute tool calls in the activity log. */
+export interface McpRequestContext {
+  clientName: string | null;
+  clientVersion: string | null;
+  ipAddress: string | null;
+  userAgent: string | null;
+}
+
+const EMPTY_CONTEXT: McpRequestContext = {
+  clientName: null,
+  clientVersion: null,
+  ipAddress: null,
+  userAgent: null,
+};
+
+/**
+ * Wraps a tool handler so every call is recorded as `mcp.tool_call`
+ * (fire-and-forget). `summarize` picks the argument fields worth logging;
+ * keep it small (counts, flags) rather than whole payloads.
+ */
+function tracked<A>(
+  tool: string,
+  ctx: McpRequestContext,
+  handler: (args: A) => Promise<CallToolResult>,
+  summarize?: (args: A) => Record<string, unknown>,
+): (args: A) => Promise<CallToolResult> {
+  return async (args: A) => {
+    const started = Date.now();
+    let isError = true;
+    try {
+      const result = await handler(args);
+      isError = result.isError === true;
+      return result;
+    } finally {
+      let summary: Record<string, unknown> | undefined;
+      try {
+        summary = summarize?.(args);
+      } catch {
+        summary = undefined;
+      }
+      logActivity('mcp.tool_call', {
+        actor: GUEST_ACTOR,
+        metadata: {
+          tool,
+          clientName: ctx.clientName,
+          clientVersion: ctx.clientVersion,
+          durationMs: Date.now() - started,
+          isError,
+          ...(summary ? { args: summary } : {}),
+        },
+        request: { ipAddress: ctx.ipAddress, userAgent: ctx.userAgent },
+      });
+    }
+  };
+}
 
 /**
  * Identity string returned to MCP clients during the MCP `initialize`
@@ -58,7 +116,7 @@ function readBackendVersion(): string {
  * server is constructed fresh per call (see `routes/mcp.ts`) so it carries
  * no shared state between requests.
  */
-export function buildMcpServer(): McpServer {
+export function buildMcpServer(ctx: McpRequestContext = EMPTY_CONTEXT): McpServer {
   const version = readBackendVersion();
   const config = getConfig();
 
@@ -76,7 +134,7 @@ export function buildMcpServer(): McpServer {
       inputSchema: InitInputSchema.shape,
       annotations: { readOnlyHint: true, idempotentHint: true },
     },
-    makeInitHandler(getInitPrompt)
+    tracked('init', ctx, makeInitHandler(getInitPrompt))
   );
 
   server.registerTool(
@@ -88,11 +146,21 @@ export function buildMcpServer(): McpServer {
       inputSchema: GetChecklistsInputSchema.shape,
       annotations: { readOnlyHint: true, idempotentHint: true },
     },
-    makeGetChecklistsHandler({
-      findChecklistsForFiles,
-      frontendUrl: config.frontendUrl,
-      logger: console,
-    })
+    tracked(
+      'get_review_checklists',
+      ctx,
+      makeGetChecklistsHandler({
+        findChecklistsForFiles,
+        frontendUrl: config.frontendUrl,
+        logger: console,
+      }),
+      (args) => ({
+        fileCount: args.files.length,
+        version: args.version ?? null,
+        languages: args.languages ?? [],
+        limit: args.limit ?? null,
+      }),
+    )
   );
 
   return server;

@@ -28,3 +28,24 @@ export async function authMiddleware(
     }
   }
 }
+
+/**
+ * Like {@link authMiddleware}, but never rejects: a valid Bearer token sets
+ * `req.user`, anything else (missing, invalid, expired) leaves the request
+ * anonymous. Used by endpoints that accept both users and guests.
+ */
+export async function optionalAuthMiddleware(
+  req: Request,
+  _res: Response,
+  next: NextFunction,
+): Promise<void> {
+  const header = req.headers.authorization;
+  if (header && header.startsWith('Bearer ')) {
+    try {
+      req.user = await verifyToken(header.slice(7));
+    } catch {
+      // Treat as a guest.
+    }
+  }
+  next();
+}

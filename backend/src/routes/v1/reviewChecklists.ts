@@ -19,6 +19,7 @@ import { requireRole } from '../../middleware/requireRole.js';
 import { validateBody } from '../../middleware/validation.js';
 
 import { validateVersionRange } from '../../utils/checklistVersions.js';
+import { clip, logActivity, userActor } from '../../services/activityService.js';
 
 const router = Router();
 
@@ -31,6 +32,7 @@ const router = Router();
 router.get('/export', authMiddleware, requireRole('admin'), async (_req: Request, res: Response, next: NextFunction) => {
   try {
     const data = await exportReviewChecklists();
+    logActivity('checklist.export', { actor: userActor(_req.user!), metadata: { count: data.length }, request: _req });
     res.setHeader('Content-Disposition', 'attachment; filename="review-checklists-export.json"');
     res.json({ reviewChecklists: data, exportedAt: new Date().toISOString(), version: EXPORT_FORMAT_VERSION });
   } catch (err) {
@@ -51,6 +53,10 @@ router.get('/:id', async (req: Request, res: Response, next: NextFunction) => {
 router.use(authMiddleware);
 
 const VALID_SCOPES = ['code', 'commit_message', 'comment', 'general'];
+const UPDATABLE_FIELDS = new Set([
+  'description', 'severity', 'scope', 'category', 'languages', 'filePatterns',
+  'minVersion', 'maxVersion', 'references',
+]);
 
 function validateCreateBody(body: unknown): string | null {
   const b = body as Record<string, unknown>;
@@ -158,6 +164,14 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
       sortBy,
       sortOrder,
     });
+    // Log a text search once per query (first window only), not on every page.
+    if (search?.trim() && result.offset === 0) {
+      logActivity('checklist.search', {
+        actor: userActor(req.user!),
+        metadata: { query: clip(search.trim()), resultCount: result.total },
+        request: req,
+      });
+    }
     res.json(result);
   } catch (err) {
     next(err);
@@ -211,6 +225,11 @@ router.post('/import', requireRole('admin'), async (req: Request, res: Response,
       userId,
       { skipDuplicates: skipDuplicates ?? true }
     );
+    logActivity('checklist.import', {
+      actor: userActor(req.user!),
+      metadata: { imported: result.imported, skipped: result.skipped },
+      request: req,
+    });
 
     res.json(result);
   } catch (err) {
@@ -222,6 +241,12 @@ router.post('/', validateBody(validateCreateBody), async (req: Request, res: Res
   try {
     const userId = req.user!.id;
     const item = await create(req.body, userId);
+    logActivity('checklist.create', {
+      actor: userActor(req.user!),
+      target: { type: 'review_checklist', id: item.id },
+      metadata: { description: clip(item.description) },
+      request: req,
+    });
     res.status(201).json({ item });
   } catch (err) {
     next(err);
@@ -232,6 +257,15 @@ router.put('/:id', validateBody(validateUpdateBody), async (req: Request, res: R
   try {
     const userId = req.user!.id;
     const item = await update(req.params.id as string, req.body, userId);
+    logActivity('checklist.update', {
+      actor: userActor(req.user!),
+      target: { type: 'review_checklist', id: item.id },
+      metadata: {
+        description: clip(item.description),
+        fields: Object.keys(req.body as Record<string, unknown>).filter((k) => UPDATABLE_FIELDS.has(k)),
+      },
+      request: req,
+    });
     res.json({ item });
   } catch (err) {
     next(err);
@@ -249,6 +283,12 @@ router.delete('/:id', async (req: Request, res: Response, next: NextFunction) =>
     }
 
     await deleteItem(req.params.id as string);
+    logActivity('checklist.delete', {
+      actor: userActor(user),
+      target: { type: 'review_checklist', id: item.id },
+      metadata: { description: clip(item.description) },
+      request: req,
+    });
     res.json({ message: 'Review checklist deleted successfully' });
   } catch (err) {
     next(err);
@@ -275,8 +315,21 @@ router.delete('/:id/references/:refId', async (req: Request, res: Response, next
 
 router.post('/semantic-search', validateBody(validateSemanticSearchBody), async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const { query, limit, excludeId } = req.body as { query: string; limit?: number; excludeId?: string };
+    const { query, limit, excludeId, purpose } = req.body as {
+      query: string;
+      limit?: number;
+      excludeId?: string;
+      purpose?: string;
+    };
     const results = await semanticSearch(query, { limit, excludeId, usedById: req.user!.id });
+    // The editor's duplicate check is not a user search; don't log it.
+    if (purpose !== 'duplicate_check') {
+      logActivity('checklist.semantic_search', {
+        actor: userActor(req.user!),
+        metadata: { query: clip(query.trim()), resultCount: results.length },
+        request: req,
+      });
+    }
     res.json({ results });
   } catch (err) {
     next(err);

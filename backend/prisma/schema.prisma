@@ -29,6 +29,7 @@ model User {
   createdAt           DateTime  @default(now())
   updatedAt           DateTime  @updatedAt
 
+  activityLogs            ActivityLog[]     @relation("ActivityLogActor")
   geminiPoolKeys          GeminiPoolKey[]   @relation("GeminiPoolKeyOwner")
   lastUsedGeminiPoolKeys  GeminiPoolKey[]   @relation("GeminiPoolKeyLastUsedBy")
   createdReviewChecklists ReviewChecklist[] @relation("ReviewChecklistCreatedBy")
@@ -199,4 +200,49 @@ model Category {
   createdAt  DateTime          @default(now())
   updatedAt  DateTime          @updatedAt
   checklists ReviewChecklist[]
+}
+
+/// Who performed a logged activity.
+///   - `user`   — a signed-in user; `actorId` points at them.
+///   - `guest`  — an unauthenticated caller (public pages, MCP clients).
+///   - `system` — a background job with no user (e.g. the Indexer).
+enum ActivityActorKind {
+  user
+  guest
+  system
+}
+
+/// Append-only usage log ("who did what, when"). `event` is a free-form
+/// string (e.g. `checklist.create`) validated by the event registry in
+/// `services/activityService.ts`, so adding an event needs no migration.
+model ActivityLog {
+  id         String            @id @default(uuid())
+  event      String
+  actorKind  ActivityActorKind
+  /// Set only for `user` actors. SetNull keeps the history if the user is deleted.
+  actorId    String?
+  actor      User?             @relation("ActivityLogActor", fields: [actorId], references: [id], onDelete: SetNull)
+  /// Optional subject of the event, e.g. `review_checklist` + its id.
+  targetType String?
+  targetId   String?
+  /// Event-specific details (shape defined per event in the registry).
+  metadata   Json?
+  ipAddress  String?
+  userAgent  String?
+  /// Coarse location guessed from `ipAddress` at insert time (never updated).
+  /// All null for private/loopback IPs or when the lookup fails.
+  geoCountry     String?
+  geoCountryCode String?
+  geoRegion      String?
+  geoCity        String?
+  /// Set for events with a dedupe window (see the event registry): a hash of
+  /// event + actor + scope. A repeat within the window is not logged.
+  dedupeKey  String?
+  createdAt  DateTime          @default(now())
+
+  @@index([createdAt])
+  @@index([event, createdAt])
+  @@index([actorId, createdAt])
+  @@index([actorKind, createdAt])
+  @@index([dedupeKey, createdAt])
 }

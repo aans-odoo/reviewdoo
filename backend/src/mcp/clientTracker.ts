@@ -68,9 +68,9 @@ function computeClientKey(
  * MCP request. `clientInfo` fields (name/version/protocol) are only present on
  * `initialize`, so we apply them when supplied and otherwise leave the
  * existing values untouched. Never throws — tracking must not disrupt an MCP
- * request.
+ * request. Returns a snapshot of the client record (null if tracking failed).
  */
-export function recordMcpActivity(input: RecordMcpActivityInput): void {
+export function recordMcpActivity(input: RecordMcpActivityInput): McpClientRecord | null {
   try {
     const ipAddress = input.ipAddress ?? null;
     const userAgent = input.userAgent ?? null;
@@ -78,7 +78,9 @@ export function recordMcpActivity(input: RecordMcpActivityInput): void {
     const now = new Date().toISOString();
 
     const existing = clients.get(clientKey);
+    let record: McpClientRecord;
     if (existing) {
+      record = existing;
       existing.lastSeenAt = now;
       if (input.clientName) existing.clientName = input.clientName;
       if (input.clientVersion) existing.clientVersion = input.clientVersion;
@@ -86,7 +88,7 @@ export function recordMcpActivity(input: RecordMcpActivityInput): void {
       existing.ipAddress = ipAddress;
       existing.userAgent = userAgent;
     } else {
-      clients.set(clientKey, {
+      record = {
         clientKey,
         clientName: input.clientName ?? null,
         clientVersion: input.clientVersion ?? null,
@@ -95,12 +97,15 @@ export function recordMcpActivity(input: RecordMcpActivityInput): void {
         userAgent,
         connectedAt: now,
         lastSeenAt: now,
-      });
+      };
+      clients.set(clientKey, record);
     }
 
     emitter.emit('change');
+    return { ...record };
   } catch {
     // Observational — never disrupt the MCP request.
+    return null;
   }
 }
 

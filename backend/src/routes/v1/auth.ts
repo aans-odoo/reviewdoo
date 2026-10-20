@@ -3,6 +3,8 @@ import type { Request, Response, NextFunction } from 'express';
 import { login, logout, setupAccount, resetPassword, validateInviteToken, requestPasswordResetByEmail, updateProfile } from '../../services/authService.js';
 import { authMiddleware } from '../../middleware/auth.js';
 import { validateBody } from '../../middleware/validation.js';
+import { AppError } from '../../utils/errors.js';
+import { clip, GUEST_ACTOR, logActivity, userActor } from '../../services/activityService.js';
 import type { LoginRequest, AccountSetupRequest, PasswordResetRequest } from '../../types/api.js';
 
 const router = Router();
@@ -31,7 +33,20 @@ function validateResetPasswordBody(body: unknown): string | null {
 router.post('/login', validateBody(validateLoginBody), async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { email, password } = req.body as LoginRequest;
-    const result = await login(email, password);
+    let result: Awaited<ReturnType<typeof login>>;
+    try {
+      result = await login(email, password);
+    } catch (err) {
+      if (err instanceof AppError) {
+        logActivity('auth.login_failed', {
+          actor: GUEST_ACTOR,
+          metadata: { email: clip(email.trim().toLowerCase(), 254), reason: err.message },
+          request: req,
+        });
+      }
+      throw err;
+    }
+    logActivity('auth.login', { actor: userActor(result.user), metadata: {}, request: req });
     res.json(result);
   } catch (err) {
     next(err);
@@ -42,6 +57,7 @@ router.post('/logout', authMiddleware, async (req: Request, res: Response, next:
   try {
     const token = req.headers.authorization!.slice(7);
     await logout(token);
+    logActivity('auth.logout', { actor: userActor(req.user!), metadata: {}, request: req });
     res.json({ message: 'Logged out successfully' });
   } catch (err) {
     next(err);

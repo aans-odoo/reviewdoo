@@ -28,6 +28,7 @@ import { soonestCooldownMs } from '../providers/keyRotation.js';
 import { embedDocument, writeChecklistEmbedding } from './embeddingService.js';
 import { AIKeysBusyError, AINotConfiguredError, AppError, InvalidVectorError } from '../utils/errors.js';
 import type { IndexerStatus } from '../types/api.js';
+import { logActivity, SYSTEM_ACTOR } from './activityService.js';
 
 const prisma = new PrismaClient();
 
@@ -48,13 +49,16 @@ let running = false;
 let rerunRequested = false;
 let lastRun: IndexerStatus['lastRun'] = null;
 let retryTimer: NodeJS.Timeout | null = null;
+/** Reasons for the current run (a rerun can be requested for a new reason mid-run). */
+let pendingReasons = new Set<IndexerRunReason>();
 
 /**
  * Ask for an Indexer run. Never throws and never blocks the caller: the run
  * starts in the background, or a single follow-up run is scheduled if one is
  * already in progress.
  */
-export function requestRun(_reason: IndexerRunReason): void {
+export function requestRun(reason: IndexerRunReason): void {
+  pendingReasons.add(reason);
   if (running) {
     rerunRequested = true;
     return;
@@ -90,9 +94,21 @@ async function loop(): Promise<void> {
 
 async function runOnce(): Promise<void> {
   let failed = 0;
+  let indexed = 0;
+  let candidateCount = 0;
+  const reason = [...pendingReasons].join(',') || 'unknown';
+  pendingReasons = new Set();
 
   const finish = (stopReason: StopReason): void => {
     lastRun = { endedAt: new Date().toISOString(), failed, stopReason };
+    // Only runs that had work are worth an activity row; an idle startup
+    // check would otherwise log on every cold start.
+    if (candidateCount > 0) {
+      logActivity('indexer.run', {
+        actor: SYSTEM_ACTOR,
+        metadata: { reason, stopReason, indexed, failed },
+      });
+    }
   };
 
   // 9.5: no Active key → stop before touching anything.
@@ -109,6 +125,7 @@ async function runOnce(): Promise<void> {
     LEFT JOIN "ReviewChecklistEmbedding" e ON e."reviewChecklistId" = rc.id
     WHERE e.id IS NULL OR e.model IS DISTINCT FROM ${EMBEDDING_MODEL}
     ORDER BY rc."createdAt", rc.id`;
+  candidateCount = candidates.length;
 
   for (const { id } of candidates) {
     // Re-read: the item may have been deleted or indexed since the candidate query (9.3, 9.9).
@@ -122,7 +139,9 @@ async function runOnce(): Promise<void> {
       const vector = await embedDocument(item.description, 'system');
       // Guarded write: dropped (false) if the description changed meanwhile;
       // that edit has already queued its own run.
-      await writeChecklistEmbedding(prisma, id, vector, EMBEDDING_MODEL, item.description);
+      if (await writeChecklistEmbedding(prisma, id, vector, EMBEDDING_MODEL, item.description)) {
+        indexed++;
+      }
     } catch (err) {
       if (err instanceof AINotConfiguredError) {
         finish('no_active_key');

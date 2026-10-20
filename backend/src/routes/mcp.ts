@@ -84,21 +84,28 @@ router.post('/', async (req: Request, res: Response, next: NextFunction) => {
     // clientInfo, other requests just refresh (or minimally recreate) the
     // client. Fire-and-forget — never blocks or fails the MCP request.
     const info = extractRequestInfo(req.body);
-    recordMcpActivity({
+    const ipAddress = extractIp(req);
+    const userAgent =
+      typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'] : null;
+    const client = recordMcpActivity({
       clientName: info.clientName,
       clientVersion: info.clientVersion,
       protocolVersion: info.protocolVersion,
-      ipAddress: extractIp(req),
-      userAgent:
-        typeof req.headers['user-agent'] === 'string'
-          ? req.headers['user-agent']
-          : null,
+      ipAddress,
+      userAgent,
     });
 
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
     });
-    const server = buildMcpServer();
+    const server = buildMcpServer({
+      // Stateless: only `initialize` carries clientInfo, so fall back to the
+      // name the tracker remembered for this ip/user-agent.
+      clientName: info.clientName ?? client?.clientName ?? null,
+      clientVersion: info.clientVersion ?? client?.clientVersion ?? null,
+      ipAddress,
+      userAgent,
+    });
 
     // Tear down per-request transport + server when the HTTP response closes,
     // so we don't leak handles between requests in stateless mode. Errors
