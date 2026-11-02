@@ -1,3 +1,4 @@
+vi.mock('../services/odooReleaseService.js', () => ({ getReleaseCatalog: async () => ({ versions: ['20.0'], repositories: ['community'], nextRelease: 'saas-20.1', minorReleaseCount: 4, fetchedAt: '2026-11-02T00:00:00Z' }) }));
 import { describe, it, expect, vi, beforeAll } from 'vitest';
 import request from 'supertest';
 

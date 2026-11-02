@@ -1,3 +1,4 @@
+import { getReleaseCatalog } from '../../services/odooReleaseService.js';
 import { Router } from 'express';
 import type { Request, Response, NextFunction } from 'express';
 import {
@@ -51,6 +52,14 @@ router.get('/:id', async (req: Request, res: Response, next: NextFunction) => {
 
 // --- Authenticated routes ---
 router.use(authMiddleware);
+// Populate current examples before synchronous request validation. A Runbot outage
+// must not prevent saving a numbered version; validation uses generic guidance then.
+router.use(async (req, _res, next) => {
+  if (req.body && (req.body.minVersion !== undefined || req.body.maxVersion !== undefined || Array.isArray(req.body.reviewChecklists))) {
+    try { await getReleaseCatalog(); } catch { /* Numbered-version validation remains available. */ }
+  }
+  next();
+});
 
 const VALID_SCOPES = ['code', 'commit_message', 'comment', 'general'];
 const UPDATABLE_FIELDS = new Set([

@@ -94,6 +94,8 @@ interface SemanticSearchParams {
  * call, and the Indexer embeds it in the background after commit (8.2).
  */
 export async function create(input: CreateReviewChecklistInput, userId: string) {
+  const versionError = validateVersionRange(input);
+  if (versionError) throw new ValidationError(versionError);
   const reviewChecklist = await prisma.reviewChecklist.create({
     data: {
       description: input.description,
@@ -475,6 +477,8 @@ export async function importReviewChecklists(
     }
 
     try {
+      const versionError = validateVersionRange(item);
+      if (versionError) throw new ValidationError(versionError);
       await prisma.$transaction(async (tx) => {
         const checklist = await tx.reviewChecklist.create({
           data: {

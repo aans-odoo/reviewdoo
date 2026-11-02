@@ -1,3 +1,5 @@
+import { getReleaseCatalog } from '../services/odooReleaseService.js';
+import { validateVersionRange } from '../utils/checklistVersions.js';
 import { z } from 'zod';
 import { versionFromBranch } from '../utils/checklistVersions.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
@@ -25,9 +27,9 @@ export const GetChecklistsInputSchema = z.object({
     .min(1, 'at least one changed file is required')
     .max(2000, 'too many files'),
   version: z.string().trim().min(1).max(255)
-    .refine(value => versionFromBranch(value) !== undefined, "Use an Odoo branch: 19.0, saas-19.1, master, or a feature branch prefixed with one")
+    .refine(value => versionFromBranch(value) !== undefined, "Choose a numbered major release, a saas-prefixed minor release, master, or a feature branch starting with one")
     .transform(value => versionFromBranch(value)!).optional().describe(
-    "Odoo branch, e.g. 19.0, saas-19.1 or master. Feature branches such as saas-19.1-fix-form-aans are also accepted. master sorts after all numbered releases. Inclusive version ranges apply to every scope. Omit only if unknown; then all matching rules are returned and version restrictions must be verified before reporting."
+    "Odoo branch, e.g. 19.0, saas-19.1 or master. Feature branches such as saas-19.1-fix-form-aans are also accepted. master resolves to the current next numbered release. Confirm the target with the developer first. Inclusive version ranges apply to every scope. Omit only if unknown; then all matching rules are returned and version restrictions must be verified before reporting."
   ),
   languages: z
     .array(z.string().trim().min(1).max(100))
@@ -86,10 +88,13 @@ export function makeGetChecklistsHandler(deps: GetChecklistsDeps) {
     args: z.infer<typeof GetChecklistsInputSchema>
   ): Promise<CallToolResult> => {
     try {
+      const version = args.version === 'master' ? (await getReleaseCatalog()).nextRelease : args.version;
+      const error = validateVersionRange({ minVersion: version });
+      if (error) return { isError: true, content: [{ type: 'text', text: error }] };
       const matched = await deps.findChecklistsForFiles(
         args.files,
         args.languages,
-        args.version
+        version
       );
       return {
         content: [

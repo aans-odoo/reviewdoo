@@ -4,6 +4,8 @@ import { GetChecklistsInputSchema, makeGetChecklistsHandler } from './getCheckli
 import { makeInitHandler } from './initTool.js';
 import { validateVersionRange, compareVersions, versionFromBranch } from '../utils/checklistVersions.js';
 
+vi.mock('../services/odooReleaseService.js', () => ({ getReleaseCatalog: async () => ({ versions: ['20.0'], repositories: ['community'], nextRelease: 'saas-20.1', minorReleaseCount: 4, fetchedAt: '2026-11-02T00:00:00Z' }) }));
+
 const rule: MatchableChecklist = { id: '1', description: 'Rule', severity: 'minor', category: '', scope: 'code', languages: ['javascript'], filePatterns: [], references: [], minVersion: '17.0', maxVersion: '19.0' };
 describe('Odoo version scope', () => {
   it('uses inclusive bounds for every scope and preserves unknown-version calls', () => {
@@ -34,11 +36,11 @@ describe('Odoo version scope', () => {
     expect(find).toHaveBeenCalledWith(['a.js'], undefined, '19.0');
     expect(result.content[0]).toMatchObject({ text: expect.stringContaining('Odoo 17.0–19.0 inclusive') });
   });
-  it('returns custom init prompts as-is and includes version scoping in the default', async () => {
+  it('preserves custom init prompts verbatim and includes version scoping in the default', async () => {
     const custom = await makeInitHandler(async () => 'Custom workflow')();
     expect(custom.content[0]).toMatchObject({ text: 'Custom workflow' });
     const fallback = await makeInitHandler(async () => '')();
-    expect(fallback.content[0]).toMatchObject({ text: expect.stringContaining('## Odoo branch version scoping') });
+    expect(fallback.content[0]).toMatchObject({ text: expect.stringContaining('## Required target confirmation') });
   });
 });
 
@@ -63,4 +65,18 @@ it('extracts only deterministic feature branch prefixes', () => {
   for (const branch of ['fix-form-aans', 'fix-20.0-panj', 'masterpiece', 'saas-19.1.2-fix', 'HEAD', 'origin/19.0']) {
     expect(versionFromBranch(branch)).toBeUndefined();
   }
+});
+
+ it('uses current releases in version guidance and updates examples after a major release', () => {
+  const current = { versions: ['19.0', 'saas-19.3', 'saas-19.4', '20.0'], nextRelease: 'saas-20.1' };
+  for (const version of ['', 'invalid']) {
+    const error = validateVersionRange({ minVersion: version }, 4, current);
+    expect(error).toContain('saas-19.4 or 20.0');
+    expect(error).not.toContain('saas-19.1');
+  }
+  expect(validateVersionRange({ maxVersion: 'master' }, 4, current)).toContain('saas-20.1');
+  const future = { versions: [...current.versions, 'saas-20.5', '21.0'], nextRelease: 'saas-21.1' };
+  expect(validateVersionRange({ maxVersion: '' }, 5, future)).toContain('saas-20.5 or 21.0');
+  expect(validateVersionRange({ maxVersion: 'saas-21.6' }, 5, future)).toContain('saas-21.5');
+  expect(validateVersionRange({ maxVersion: '' }, 4, { versions: [] })).not.toContain('19.0');
 });

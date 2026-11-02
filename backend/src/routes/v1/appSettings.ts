@@ -1,3 +1,5 @@
+import { getReleaseCatalog } from '../../services/odooReleaseService.js';
+import { renderInitPrompt, PROMPT_TOKENS } from '../../services/initPromptService.js';
 import { Router } from 'express';
 import type { Request, Response, NextFunction } from 'express';
 import { getAppSettings, updateAppSettings } from '../../services/appSettingsService.js';
@@ -39,6 +41,17 @@ router.get('/', async (_req: Request, res: Response, next: NextFunction) => {
   } catch (err) {
     next(err);
   }
+});
+
+router.get('/releases', async (_req, res) => {
+  try { res.json(await getReleaseCatalog()); }
+  catch { res.status(503).json({ error: { message: 'Cannot load versions from Runbot. Retry shortly; custom numbered releases are still available.' } }); }
+});
+router.get('/prompt-tokens', authMiddleware, requireRole('admin'), (_req, res) => { res.json({ tokens: PROMPT_TOKENS }); });
+router.post('/preview-prompt', authMiddleware, requireRole('admin'), async (req, res) => {
+  if (typeof req.body?.initPrompt !== 'string' || req.body.initPrompt.length > 100000) { res.status(400).json({ error: { message: 'A prompt of at most 100000 characters is required' } }); return; }
+  try { res.json(await renderInitPrompt(req.body.initPrompt, true)); }
+  catch { res.status(503).json({ error: { message: 'Live preview unavailable: could not fetch Runbot metadata. Retry shortly.' } }); }
 });
 
 // Admin-only write.
