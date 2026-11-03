@@ -1,7 +1,7 @@
 import type { Request, Response, NextFunction } from 'express';
 import { ForbiddenError, UnauthorizedError } from '../utils/errors.js';
 
-type UserRole = 'admin' | 'member';
+type UserRole = 'admin' | 'member' | 'guest';
 
 export function requireRole(
   ...roles: UserRole[]

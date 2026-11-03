@@ -51,7 +51,18 @@ async function main() {
     },
   });
 
-  console.log('  ✓ Created 3 users (1 admin, 2 members)');
+  await prisma.user.upsert({
+    where: { email: 'guest@example.com' },
+    update: {},
+    create: {
+      email: 'guest@example.com',
+      name: 'Guest',
+      role: 'guest',
+      isActive: true,
+    },
+  });
+
+  console.log('  ✓ Ensured demo guest and default users');
 
   // --- Categories (admin-managed review checklist categories) ---
   console.log('Creating categories...');

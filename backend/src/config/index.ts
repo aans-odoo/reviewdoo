@@ -1,3 +1,15 @@
+import { loadEnvFile } from 'node:process';
+import { resolve } from 'node:path';
+
+// Both src/config and dist/config resolve to the backend's .env file.
+// Node preserves variables already supplied by the runtime environment.
+try {
+  loadEnvFile(resolve(__dirname, '../../.env'));
+} catch (error) {
+  // Deployments may supply all configuration without an .env file.
+  if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+}
+
 export interface Config {
   port: number;
   databaseUrl: string;

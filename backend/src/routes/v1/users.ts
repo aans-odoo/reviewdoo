@@ -15,7 +15,7 @@ function validateCreateUserBody(body: unknown): string | null {
   const b = body as Record<string, unknown>;
   if (!b || typeof b.email !== 'string' || !b.email.trim()) return 'email is required';
   if (typeof b.name !== 'string' || !b.name.trim()) return 'name is required';
-  if (b.role !== 'admin' && b.role !== 'member') return 'role must be "admin" or "member"';
+  if (b.role !== 'admin' && b.role !== 'member' && b.role !== 'guest') return 'role must be "admin", "member", or "guest"';
   if (b.avatarUrl !== undefined && typeof b.avatarUrl !== 'string') return 'avatarUrl must be a string';
   return null;
 }
@@ -29,8 +29,8 @@ function validateUpdateUserBody(body: unknown): string | null {
   if (b.name !== undefined && (typeof b.name !== 'string' || !b.name.trim())) {
     return 'name must be a non-empty string';
   }
-  if (b.role !== undefined && b.role !== 'admin' && b.role !== 'member') {
-    return 'role must be "admin" or "member"';
+  if (b.role !== undefined && b.role !== 'admin' && b.role !== 'member' && b.role !== 'guest') {
+    return 'role must be "admin", "member", or "guest"';
   }
   if (b.isActive !== undefined && typeof b.isActive !== 'boolean') {
     return 'isActive must be a boolean';

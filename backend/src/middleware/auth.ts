@@ -1,4 +1,5 @@
 import type { Request, Response, NextFunction } from 'express';
+import { guestWriteError } from './guestAccess.js';
 import { verifyToken } from '../services/authService.js';
 import { UnauthorizedError } from '../utils/errors.js';
 
@@ -19,7 +20,7 @@ export async function authMiddleware(
   try {
     const user = await verifyToken(token);
     req.user = user;
-    next();
+    next(guestWriteError(req));
   } catch (err) {
     if (err instanceof UnauthorizedError) {
       next(err);
@@ -32,7 +33,7 @@ export async function authMiddleware(
 /**
  * Like {@link authMiddleware}, but never rejects: a valid Bearer token sets
  * `req.user`, anything else (missing, invalid, expired) leaves the request
- * anonymous. Used by endpoints that accept both users and guests.
+ * anonymous. Used by endpoints that accept both users and visitors.
  */
 export async function optionalAuthMiddleware(
   req: Request,
@@ -44,7 +45,7 @@ export async function optionalAuthMiddleware(
     try {
       req.user = await verifyToken(header.slice(7));
     } catch {
-      // Treat as a guest.
+      // Treat as a visitor.
     }
   }
   next();

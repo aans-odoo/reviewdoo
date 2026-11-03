@@ -104,10 +104,10 @@ export function isActivityEvent(value: unknown): value is ActivityEvent {
 
 export type ActivityActor =
   | { kind: 'user'; id: string }
-  | { kind: 'guest' }
+  | { kind: 'visitor' }
   | { kind: 'system' };
 
-export const GUEST_ACTOR: ActivityActor = { kind: 'guest' };
+export const VISITOR_ACTOR: ActivityActor = { kind: 'visitor' };
 export const SYSTEM_ACTOR: ActivityActor = { kind: 'system' };
 
 export function userActor(user: Pick<UserInfo, 'id'>): ActivityActor {
@@ -141,9 +141,9 @@ export function requestContext(req: Request): ActivityRequestContext {
   };
 }
 
-/** `user` when the request is authenticated, otherwise `guest`. */
+/** `user` when the request is authenticated, otherwise `visitor`. */
 export function actorFromRequest(req: Request): ActivityActor {
-  return req.user ? userActor(req.user) : GUEST_ACTOR;
+  return req.user ? userActor(req.user) : VISITOR_ACTOR;
 }
 
 // ---------------------------------------------------------------------------
@@ -248,13 +248,13 @@ const MAX_RECENT_KEYS = 10_000;
 
 /**
  * Identity of the actor for dedupe. Users are identified by id (so the same
- * person on two devices is still one actor); guests have no id, so the IP and
+ * person on two devices is still one actor); visitors have no id, so the IP and
  * user agent stand in for one.
  */
 function actorIdentity(actor: ActivityActor, ctx: ActivityRequestContext): string {
   if (actor.kind === 'user') return `user:${actor.id}`;
   if (actor.kind === 'system') return 'system';
-  return `guest:${ctx.ipAddress ?? ''}|${ctx.userAgent ?? ''}`;
+  return `visitor:${ctx.ipAddress ?? ''}|${ctx.userAgent ?? ''}`;
 }
 
 /** Hashed so the stored key is short and doesn't repeat the IP/UA in plain text. */
@@ -329,7 +329,7 @@ export interface ActivityListParams {
 export interface ActivityLogView {
   id: string;
   event: string;
-  actorKind: 'user' | 'guest' | 'system';
+  actorKind: 'user' | 'visitor' | 'system';
   actor: { id: string; name: string; email: string; avatarUrl: string } | null;
   targetType: string | null;
   targetId: string | null;
@@ -343,7 +343,7 @@ export interface ActivityLogView {
 export const DEFAULT_ACTIVITY_LIMIT = 50;
 /** Matches the frontend RangeNavigator's MAX_RANGE. */
 export const MAX_ACTIVITY_LIMIT = 1000;
-const ACTOR_KINDS = ['user', 'guest', 'system'] as const;
+const ACTOR_KINDS = ['user', 'visitor', 'system'] as const;
 
 export async function listActivity(
   params: ActivityListParams,

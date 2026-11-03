@@ -56,6 +56,15 @@ export async function login(
   return { token, user: userInfo };
 }
 
+/** Public demo login never accepts an account identifier or password. */
+export async function loginAsGuest(): Promise<{ token: string; user: UserInfo }> {
+  const user = await prisma.user.findUnique({ where: { email: 'guest@example.com' } });
+  if (!user || !user.isActive || user.role !== 'guest') {
+    throw new ForbiddenError('Guest access is unavailable. Please contact an administrator.');
+  }
+  return { token: signToken({ id: user.id, email: user.email, name: user.name, role: user.role }), user: toUserInfo(user) };
+}
+
 export async function logout(token: string): Promise<void> {
   tokenBlacklist.add(token);
 }
@@ -124,7 +133,7 @@ export async function verifyToken(token: string): Promise<UserInfo> {
 
   const user = await prisma.user.findUnique({ where: { id: decoded.id } });
 
-  if (!user || !user.isActive) {
+  if (!user || !user.isActive || (decoded.role === 'guest' && user.role !== 'guest')) {
     throw new UnauthorizedError('Invalid or expired token');
   }
 
@@ -179,7 +188,7 @@ export async function requestPasswordResetByEmail(email: string): Promise<void> 
   const user = await prisma.user.findUnique({ where: { email } });
   
   // Don't reveal if user exists or not for security
-  if (!user || !user.isActive) {
+  if (!user || !user.isActive || user.role === 'guest') {
     return;
   }
 

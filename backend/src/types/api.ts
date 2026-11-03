@@ -43,21 +43,21 @@ export interface UserInfo {
   id: string;
   email: string;
   name: string;
-  role: "admin" | "member";
+  role: "admin" | "member" | "guest";
   avatarUrl: string;
 }
 
 export interface CreateUserInput {
   email: string;
   name: string;
-  role: "admin" | "member";
+  role: "admin" | "member" | "guest";
   avatarUrl?: string;
 }
 
 export interface UpdateUserInput {
   email?: string;
   name?: string;
-  role?: "admin" | "member";
+  role?: "admin" | "member" | "guest";
   isActive?: boolean;
   avatarUrl?: string;
 }

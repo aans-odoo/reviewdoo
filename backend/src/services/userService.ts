@@ -71,7 +71,7 @@ export async function updateUser(userId: string, updates: UpdateUserInput) {
   }
 
   // Prevent removing the last admin
-  const demotingAdmin = user.role === 'admin' && updates.role === 'member';
+  const demotingAdmin = user.role === 'admin' && updates.role !== undefined && updates.role !== 'admin';
   const deactivatingAdmin = user.role === 'admin' && updates.isActive === false;
 
   if (demotingAdmin || deactivatingAdmin) {

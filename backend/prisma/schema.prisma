@@ -12,6 +12,7 @@ datasource db {
 enum UserRole {
   admin
   member
+  guest
 }
 
 model User {
@@ -204,11 +205,11 @@ model Category {
 
 /// Who performed a logged activity.
 ///   - `user`   — a signed-in user; `actorId` points at them.
-///   - `guest`  — an unauthenticated caller (public pages, MCP clients).
+///   - `visitor` — an unauthenticated caller (public pages, MCP clients).
 ///   - `system` — a background job with no user (e.g. the Indexer).
 enum ActivityActorKind {
   user
-  guest
+  visitor
   system
 }
 

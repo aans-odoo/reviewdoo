@@ -10,7 +10,7 @@ import { findChecklistsForFiles } from '../services/checklistMatchService.js';
 import { getInitPrompt } from '../services/appSettingsService.js';
 import { getConfig } from '../config/index.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-import { GUEST_ACTOR, logActivity } from '../services/activityService.js';
+import { VISITOR_ACTOR, logActivity } from '../services/activityService.js';
 
 /** Who is calling, used to attribute tool calls in the activity log. */
 export interface McpRequestContext {
@@ -53,7 +53,7 @@ function tracked<A>(
         summary = undefined;
       }
       logActivity('mcp.tool_call', {
-        actor: GUEST_ACTOR,
+        actor: VISITOR_ACTOR,
         metadata: {
           tool,
           clientName: ctx.clientName,
