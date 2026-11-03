@@ -160,7 +160,33 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
     const sortBy = req.query.sortBy as string | undefined;
     const sortOrder = req.query.sortOrder === 'asc' ? 'asc' : req.query.sortOrder === 'desc' ? 'desc' : undefined;
 
+    const scope = req.query.scope;
+    const version = req.query.version;
+    if (scope !== undefined && (typeof scope !== 'string' || !VALID_SCOPES.includes(scope))) {
+      res.status(400).json({ error: { message: 'Invalid applicability scope' } });
+      return;
+    }
+    if (version !== undefined && (typeof version !== 'string' || !version || validateVersionRange({ minVersion: version }))) {
+      res.status(400).json({ error: { message: 'Invalid applicability version' } });
+      return;
+    }
+    const arrays: { languages?: string[]; filePatterns?: string[] } = {};
+    for (const key of ['languages', 'filePatterns'] as const) {
+      if (req.query[key] === undefined) continue;
+      try {
+        const values = typeof req.query[key] === 'string' ? JSON.parse(req.query[key] as string) : null;
+        if (!Array.isArray(values) || values.length > 100 || values.some(value => typeof value !== 'string' || !value.trim() || value.length > 500)) throw new Error('Invalid values');
+        arrays[key] = values;
+      } catch {
+        res.status(400).json({ error: { message: `${key} must be a JSON array of non-empty strings` } });
+        return;
+      }
+    }
+
     const result = await list({
+      ...arrays,
+      scope: scope as string | undefined,
+      version: version as string | undefined,
       page,
       pageSize,
       offset: Number.isFinite(offset) ? offset : undefined,

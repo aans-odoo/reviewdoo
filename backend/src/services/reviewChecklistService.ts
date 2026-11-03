@@ -2,7 +2,7 @@ import { PrismaClient, Prisma } from '@prisma/client';
 import { EMBEDDING_MODEL } from '../config/embedding.js';
 import { embedQuery } from './embeddingService.js';
 import { requestRun } from './indexer.js';
-import { validateVersionRange } from '../utils/checklistVersions.js';
+import { compareVersions, validateVersionRange } from '../utils/checklistVersions.js';
 import { NotFoundError, ValidationError } from '../utils/errors.js';
 
 const prisma = new PrismaClient();
@@ -66,6 +66,10 @@ interface ListParams {
   /** Number of rows to return. Pairs with `offset` for arbitrary windows. */
   limit?: number;
   language?: string;
+  scope?: string;
+  languages?: string[];
+  filePatterns?: string[];
+  version?: string;
   category?: string;
   severity?: string;
   fileType?: string;
@@ -233,6 +237,22 @@ export async function list(params: ListParams) {
 
   if (params.language) {
     where.languages = { has: params.language };
+  }
+
+  if (params.scope) where.scope = params.scope as Prisma.ReviewChecklistWhereInput['scope'];
+  if (params.languages?.length) where.languages = { hasSome: params.languages };
+  if (params.filePatterns?.length) where.filePatterns = { hasSome: params.filePatterns };
+  if (params.version) {
+    // Versions are strings, so lexical comparisons would misorder 9.0/19.0
+    // and SaaS releases. Compare distinct bounds numerically before pagination.
+    const bounds = await prisma.reviewChecklist.findMany({
+      select: { minVersion: true, maxVersion: true },
+      distinct: ['minVersion', 'maxVersion'],
+    });
+    where.AND = [
+      { OR: [{ minVersion: null }, { minVersion: { in: [...new Set(bounds.flatMap(row => row.minVersion && compareVersions(row.minVersion, params.version!) <= 0 ? [row.minVersion] : []))] } }] },
+      { OR: [{ maxVersion: null }, { maxVersion: { in: [...new Set(bounds.flatMap(row => row.maxVersion && compareVersions(row.maxVersion, params.version!) >= 0 ? [row.maxVersion] : []))] } }] },
+    ];
   }
 
   if (params.category) {
