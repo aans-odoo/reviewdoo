@@ -48,6 +48,9 @@ Semantic search, duplicate detection, and the Retrieval API need at least one Ge
 | `CORS_ORIGINS` | No | `http://localhost:5173` | Comma-separated allowed CORS origins |
 | `FRONTEND_URL` | No | `http://localhost:5173` | Frontend base URL, used for checklist links in MCP responses |
 | `API_KEY` | No | — | API key for external tool access to the Retrieval API |
+| `ODOO_COM_API_KEY` | No | — | Odoo API key for the `odoo_fetch_task` MCP tool. The tool is only registered when this is set. Anyone who can reach `/mcp` can read what this key can read |
+| `ODOO_BASE_URL` | No | `https://www.odoo.com` | Odoo server the `odoo_fetch_task` tool reads from |
+| `ODOO_DB` | No | — | Odoo database name, only for multi-database servers |
 
 ## API Endpoints
 
@@ -196,12 +199,13 @@ npx prisma migrate deploy
 
 Reviewdoo exposes a Model Context Protocol server at `POST /mcp` that AI IDEs (Antigravity, Codex, Kiro, Claude Desktop with remote support) can register as a tool source. The endpoint is **open and unauthenticated**. Operators should restrict network access to `/mcp` if the backend is exposed to the public internet (firewall, VPN, reverse proxy, etc.).
 
-Two tools are registered:
+Two tools are always registered, plus `odoo_fetch_task` when `ODOO_COM_API_KEY` is set:
 
 | Tool | Purpose |
 |------|---------|
 | `init` | Entry point for a pre-submit self-check. Takes no arguments and returns the team's step-by-step self-check instructions (editable in App Settings). |
 | `get_review_checklists` | Returns the checklist items relevant to a set of changed files, matched by language and file pattern. Accepts `{ "files": ["src/app.ts"] }`, plus optional `languages` and `limit` (default 50). |
+| `odoo_fetch_task` | Read-only. Returns an Odoo task (id or URL) as Markdown: description, parent, subtasks, chatter, links and attachment list, followed by its image attachments as MCP image blocks (3 MB budget). Accepts `{ "task": "5992080" }`, plus optional `attachments: false`. Only `fields_get`, `read`, `search` and `search_read` on five models are allowed. |
 
 The transport is the SDK's [Streamable HTTP transport](https://modelcontextprotocol.io/specification/draft/basic/transports#streamable-http) in stateless mode. Only `POST` is accepted; other methods return `405`.
 

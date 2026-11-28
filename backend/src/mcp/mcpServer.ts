@@ -6,6 +6,12 @@ import {
   makeGetChecklistsHandler,
 } from './getChecklistsTool.js';
 import { InitInputSchema, makeInitHandler } from './initTool.js';
+import {
+  FETCH_TASK_DESCRIPTION,
+  FetchTaskInputSchema,
+  makeFetchTaskHandler,
+  odooSettingsFromEnv,
+} from './odooTask.js';
 import { findChecklistsForFiles } from '../services/checklistMatchService.js';
 import { getInitPrompt } from '../services/appSettingsService.js';
 import { getConfig } from '../config/index.js';
@@ -162,6 +168,24 @@ export function buildMcpServer(ctx: McpRequestContext = EMPTY_CONTEXT): McpServe
       }),
     )
   );
+
+  // Only offered when the operator configured an Odoo API key in .env.
+  const odoo = odooSettingsFromEnv();
+  if (odoo) {
+    server.registerTool(
+      'odoo_fetch_task',
+      {
+        title: 'Fetch Odoo Task',
+        description: FETCH_TASK_DESCRIPTION,
+        inputSchema: FetchTaskInputSchema.shape,
+        annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
+      },
+      tracked('odoo_fetch_task', ctx, makeFetchTaskHandler(odoo), (args) => ({
+        task: args.task,
+        attachments: args.attachments ?? true,
+      })),
+    );
+  }
 
   return server;
 }

@@ -110,6 +110,8 @@ describe('MCP /mcp route integration', () => {
   });
 
   it('tools/list returns exactly init and get_review_checklists', async () => {
+    // A developer's .env may hold an Odoo key; without one the Odoo tool is not offered.
+    vi.stubEnv('ODOO_COM_API_KEY', '');
     const res = await postMcp({
       jsonrpc: '2.0',
       id: 1,
@@ -126,6 +128,15 @@ describe('MCP /mcp route integration', () => {
 
     const names = result.tools.map((t) => t.name).sort();
     expect(names).toEqual(['get_review_checklists', 'init']);
+    vi.unstubAllEnvs();
+  });
+
+  it('tools/list adds odoo_fetch_task when an Odoo key is configured', async () => {
+    vi.stubEnv('ODOO_COM_API_KEY', 'test-key');
+    const res = await postMcp({ jsonrpc: '2.0', id: 1, method: 'tools/list' });
+    vi.unstubAllEnvs();
+    const result = parseSseJsonRpc(res.text).result as { tools: Array<{ name: string }> };
+    expect(result.tools.map((t) => t.name).sort()).toEqual(['get_review_checklists', 'init', 'odoo_fetch_task']);
   });
 
   it('GET /mcp returns 405 with the documented error body', async () => {
