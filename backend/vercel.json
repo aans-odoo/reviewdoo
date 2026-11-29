@@ -3,10 +3,18 @@
   "builds": [
     {
       "src": "api/index.ts",
-      "use": "@vercel/node"
+      "use": "@vercel/node",
+      "config": {
+        "includeFiles": [
+          "assets/**"
+        ]
+      }
     }
   ],
   "routes": [
-    { "src": "/(.*)", "dest": "/api" }
+    {
+      "src": "/(.*)",
+      "dest": "/api"
+    }
   ]
 }

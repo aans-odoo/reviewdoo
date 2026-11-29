@@ -21,6 +21,11 @@ import { validateBody } from '../../middleware/validation.js';
 
 import { validateVersionRange } from '../../utils/checklistVersions.js';
 import { clip, logActivity, userActor } from '../../services/activityService.js';
+import { renderShareHtml, renderShareImage } from '../../services/sharePreview.js';
+import { getConfig } from '../../config/index.js';
+
+// Runbot outages must not break link previews; versions then show without the "master" label.
+const nextReleaseOrNone = () => getReleaseCatalog().then((c) => c.nextRelease, () => undefined);
 
 const router = Router();
 
@@ -45,6 +50,27 @@ router.get('/:id', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const item = await getById(req.params.id as string);
     res.json({ item });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Link-preview endpoints hit by chat crawlers through the frontend's vercel.json.
+router.get('/:id/share', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const [item, nextRelease] = await Promise.all([getById(req.params.id as string), nextReleaseOrNone()]);
+    res.set('Cache-Control', 'public, max-age=300');
+    res.type('html').send(renderShareHtml(item, getConfig().frontendUrl, nextRelease));
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/:id/og.png', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const [item, nextRelease] = await Promise.all([getById(req.params.id as string), nextReleaseOrNone()]);
+    res.set('Cache-Control', 'public, max-age=300');
+    res.type('png').send(await renderShareImage(item, nextRelease));
   } catch (err) {
     next(err);
   }
