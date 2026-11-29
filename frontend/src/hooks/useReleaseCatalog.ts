@@ -14,6 +14,12 @@ function load() {
   if (!pending) pending = api.get('/app-settings/releases').then(r => { cached = r.data; return r.data as ReleaseCatalog; }).finally(() => { pending = undefined; });
   return pending;
 }
+/** Admin-only: makes the server re-read Runbot now, and updates this tab's copy. */
+export async function refreshReleaseCatalog() {
+  const { data } = await api.post<ReleaseCatalog>('/app-settings/releases/refresh');
+  cached = data;
+  return data;
+}
 export function useReleaseCatalog() {
   const [catalog, setCatalog] = useState(cached);
   const [error, setError] = useState('');

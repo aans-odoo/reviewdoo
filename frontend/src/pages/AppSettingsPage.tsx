@@ -4,7 +4,10 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { TeamLogo } from "@/components/shared/TeamLogo";
 import { InitPromptEditor } from "@/components/shared/InitPromptEditor";
-import { Users, Terminal, Check, Loader2 } from "lucide-react";
+import { Users, Terminal, Check, Loader2, GitBranch, RefreshCw } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { useReleaseCatalog, refreshReleaseCatalog, releaseLabel, type ReleaseCatalog } from "@/hooks/useReleaseCatalog";
 import { useAppSettings } from "@/hooks/useAppSettings";
 import { getApiErrorMessage } from "@/lib/errors";
 import { Alert } from "@/components/shared/Alert";
@@ -158,7 +161,75 @@ export function AppSettingsPage() {
           <InitPromptEditor labelAccessory={<SaveIndicator state={saveState.initPrompt} />} value={initPrompt} onChange={setInitPrompt} onSave={value => handleBlur("initPrompt", value)} />
         </CardContent>
       </Card>
+
+      <OdooVersionsCard />
     </div>
+  );
+}
+
+function OdooVersionsCard() {
+  const { catalog, error: loadError } = useReleaseCatalog();
+  const [refreshed, setRefreshed] = useState<ReleaseCatalog>();
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState("");
+  const shown = refreshed ?? catalog;
+
+  const handleRefresh = async () => {
+    setError("");
+    setRefreshing(true);
+    try {
+      setRefreshed(await refreshReleaseCatalog());
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, "Failed to refresh versions"));
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  // Newest first, with the upcoming release ("master") on top.
+  const versions = shown ? [shown.nextRelease, ...[...shown.versions].reverse()] : [];
+
+  return (
+    <Card>
+      <CardHeader>
+        <div className="flex items-start justify-between gap-4">
+          <div className="space-y-1.5">
+            <CardTitle className="text-base">
+              <GitBranch className="mr-2 inline h-4 w-4 text-theme-text-muted" />
+              Odoo Versions
+            </CardTitle>
+            <CardDescription>
+              Read from Runbot and used for checklist version ranges. Refreshed automatically every 6 hours.
+            </CardDescription>
+          </div>
+          <Button variant="secondary" size="sm" onClick={handleRefresh} disabled={refreshing}>
+            {refreshing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+            Refresh now
+          </Button>
+        </div>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        {(error || (!shown && loadError)) && (
+          <Alert variant="error" onDismiss={() => setError("")}>{error || loadError}</Alert>
+        )}
+        {shown ? (
+          <>
+            <div className="flex flex-wrap gap-2">
+              {versions.map((v) => (
+                <Badge key={v} variant={v === shown.nextRelease ? "purple" : "default"}>
+                  {releaseLabel(v, shown.nextRelease)}
+                </Badge>
+              ))}
+            </div>
+            <p className="text-xs text-theme-text-dim">
+              Last fetched {new Date(shown.fetchedAt).toLocaleString()}
+            </p>
+          </>
+        ) : (
+          !loadError && <Loading />
+        )}
+      </CardContent>
+    </Card>
   );
 }
 
