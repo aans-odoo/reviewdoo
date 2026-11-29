@@ -1,18 +1,18 @@
 import express from 'express';
 import request from 'supertest';
 import { beforeEach, expect, it, vi } from 'vitest';
-const { getById } = vi.hoisted(() => ({ getById: vi.fn() }));
+const { getById, getReleaseCatalog } = vi.hoisted(() => ({ getById: vi.fn(), getReleaseCatalog: vi.fn() }));
 vi.mock('../../services/reviewChecklistService.js', () => ({ getById, list: vi.fn(), create: vi.fn(), update: vi.fn(), deleteItem: vi.fn(), addReference: vi.fn(), removeReference: vi.fn(), semanticSearch: vi.fn(), exportReviewChecklists: vi.fn(), importReviewChecklists: vi.fn(), EXPORT_FORMAT_VERSION: 3 }));
 vi.mock('../../middleware/auth.js', () => ({ authMiddleware: (_req: unknown, _res: unknown, next: () => void) => next() }));
 vi.mock('../../services/activityService.js', () => ({ clip: (v: string) => v, logActivity: vi.fn(), userActor: vi.fn() }));
-vi.mock('../../services/odooReleaseService.js', () => ({ getReleaseCatalog: async () => ({ nextRelease: '20.0' }) }));
+vi.mock('../../services/odooReleaseService.js', () => ({ getReleaseCatalog }));
 vi.mock('../../config/index.js', () => ({ getConfig: () => ({ frontendUrl: 'https://front.example/' }) }));
 import router from './reviewChecklists.js';
 import { describeApplicability } from '../../services/sharePreview.js';
 const app = express();
 app.use('/checklists', router);
 const item = { id: 'abc', description: 'Never use `sudo()` <script>"x"</script>', severity: 'critical', scope: 'code', category: 'Security', languages: ['python'], filePatterns: [], minVersion: '17.0', maxVersion: null };
-beforeEach(() => { getById.mockResolvedValue(item); });
+beforeEach(() => { getById.mockResolvedValue(item); getReleaseCatalog.mockResolvedValue({ nextRelease: '20.0' }); });
 
 it('serves escaped Open Graph tags pointing at the frontend', async () => {
   const res = await request(app).get('/checklists/abc/share');
@@ -22,6 +22,20 @@ it('serves escaped Open Graph tags pointing at the frontend', async () => {
   expect(res.text).toContain('Never use sudo() &lt;script&quot;x&quot;');
   expect(res.text).not.toContain('<script>');
   expect(res.text).toContain('CRITICAL · Security · Applies to Python files from version 17.0 onward.');
+});
+
+it('labels the next release as master', async () => {
+  getById.mockResolvedValue({ ...item, minVersion: '20.0' });
+  expect((await request(app).get('/checklists/abc/share')).text).toContain('from version master (20.0) onward.');
+});
+
+it('does not wait more than 1s for a hanging Runbot', async () => {
+  getReleaseCatalog.mockReturnValue(new Promise(() => {}));
+  getById.mockResolvedValue({ ...item, minVersion: '20.0' });
+  const start = Date.now();
+  const res = await request(app).get('/checklists/abc/share');
+  expect(Date.now() - start).toBeLessThan(1500);
+  expect(res.text).toContain('from version 20.0 onward.');
 });
 
 it('renders a PNG card', async () => {

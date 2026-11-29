@@ -22,10 +22,12 @@ export function parseRunbot(data: unknown, count = minorReleaseCount()) {
   return { versions, repositories, nextRelease: nextRelease(versions[versions.length - 1], count), minorReleaseCount: count };
 }
 export type ReleaseCatalog = ReturnType<typeof parseRunbot> & { fetchedAt: string };
+// Releases change every few months, so refresh 4 times a day. Each server instance keeps its own copy.
+const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 let cached: ReleaseCatalog | undefined;
 let pending: Promise<ReleaseCatalog> | undefined;
 export async function getReleaseCatalog(force = false): Promise<ReleaseCatalog> {
-  if (!force && cached && Date.now() - Date.parse(cached.fetchedAt) < 300_000) return cached;
+  if (!force && cached && Date.now() - Date.parse(cached.fetchedAt) < CACHE_TTL_MS) return cached;
   if (pending) return pending;
   pending = (async () => {
     const response = await fetch(RUNBOT_URL, { signal: AbortSignal.timeout(8000) });

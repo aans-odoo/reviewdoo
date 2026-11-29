@@ -47,6 +47,11 @@ router.get('/releases', async (_req, res) => {
   try { res.json(await getReleaseCatalog()); }
   catch { res.status(503).json({ error: { message: 'Cannot load versions from Runbot. Retry shortly; custom numbered releases are still available.' } }); }
 });
+// Admin-only: skips the 6-hour cache and re-reads Runbot now. On failure the previous data stays in use.
+router.post('/releases/refresh', authMiddleware, requireRole('admin'), async (_req, res) => {
+  try { res.json(await getReleaseCatalog(true)); }
+  catch { res.status(503).json({ error: { message: 'Cannot reach Runbot. The previous versions stay in use; retry shortly.' } }); }
+});
 router.get('/prompt-tokens', authMiddleware, requireRole('admin'), (_req, res) => { res.json({ tokens: PROMPT_TOKENS }); });
 router.post('/preview-prompt', authMiddleware, requireRole('admin'), async (req, res) => {
   if (typeof req.body?.initPrompt !== 'string' || req.body.initPrompt.length > 100000) { res.status(400).json({ error: { message: 'A prompt of at most 100000 characters is required' } }); return; }
