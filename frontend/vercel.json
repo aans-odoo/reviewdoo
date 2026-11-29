@@ -1,5 +1,20 @@
 {
   "rewrites": [
+    {
+      "source": "/review-checklists/:id",
+      "has": [
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": "(?i).*(discordbot|whatsapp|slackbot|telegrambot|twitterbot|facebookexternalhit|linkedinbot|skypeuripreview|mattermost|googlebot|bingbot).*"
+        }
+      ],
+      "destination": "https://reviewdoo-backend.vercel.app/api/v1/review-checklists/:id/share"
+    },
+    {
+      "source": "/og/review-checklists/:id",
+      "destination": "https://reviewdoo-backend.vercel.app/api/v1/review-checklists/:id/og.png"
+    },
     { "source": "/(.*)", "destination": "/index.html" }
   ]
 }
