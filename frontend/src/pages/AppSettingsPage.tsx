@@ -12,6 +12,7 @@ import { useAppSettings } from "@/hooks/useAppSettings";
 import { getApiErrorMessage } from "@/lib/errors";
 import { Alert } from "@/components/shared/Alert";
 import { Loading } from "@/components/shared/Loading";
+import { OdooApiKeyCard } from "@/components/shared/OdooApiKeyCard";
 
 type FieldKey = "teamName" | "teamLogoUrl" | "initPrompt";
 type SaveState = "idle" | "saving" | "saved";
@@ -161,6 +162,8 @@ export function AppSettingsPage() {
           <InitPromptEditor labelAccessory={<SaveIndicator state={saveState.initPrompt} />} value={initPrompt} onChange={setInitPrompt} onSave={value => handleBlur("initPrompt", value)} />
         </CardContent>
       </Card>
+
+      <OdooApiKeyCard />
 
       <OdooVersionsCard />
     </div>
