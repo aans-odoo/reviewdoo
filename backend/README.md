@@ -43,12 +43,11 @@ Semantic search, duplicate detection, and the Retrieval API need at least one Ge
 |----------|----------|---------|-------------|
 | `DATABASE_URL` | Yes | — | PostgreSQL connection string (must have pgvector extension) |
 | `JWT_SECRET` | Yes | — | Secret for signing JWT tokens (min 32 chars) |
-| `ENCRYPTION_KEY` | Yes | — | AES-256-GCM key for encrypting Gemini keys and SMTP passwords (64 hex chars). See [Security](#security) |
+| `ENCRYPTION_KEY` | Yes | — | AES-256-GCM key for encrypting Gemini keys, SMTP passwords and the Odoo API key (64 hex chars). See [Security](#security) |
 | `PORT` | No | `5000` | Backend server port |
 | `CORS_ORIGINS` | No | `http://localhost:5173` | Comma-separated allowed CORS origins |
 | `FRONTEND_URL` | No | `http://localhost:5173` | Frontend base URL, used for checklist links in MCP responses |
 | `API_KEY` | No | — | API key for external tool access to the Retrieval API |
-| `ODOO_COM_API_KEY` | No | — | Odoo API key for the `odoo_fetch_task` MCP tool. The tool is only registered when this is set. Anyone who can reach `/mcp` can read what this key can read |
 | `ODOO_BASE_URL` | No | `https://www.odoo.com` | Odoo server the `odoo_fetch_task` tool reads from |
 | `ODOO_DB` | No | — | Odoo database name, only for multi-database servers |
 
@@ -134,6 +133,9 @@ Saving a checklist never calls Gemini. The Indexer embeds new and changed items 
 |--------|------|------|-------------|
 | `GET` | `/app-settings` | None | Get team settings (e.g. logo, MCP init prompt) |
 | `PUT` | `/app-settings` | JWT + Admin | Update team settings |
+| `GET` | `/app-settings/odoo-api-key` | JWT + Admin | Odoo.com API key status: `configured` and the last 4 characters. Never the key |
+| `PUT` | `/app-settings/odoo-api-key` | JWT + Admin | Check `{ "apiKey": "..." }` with one read call to Odoo (422 if rejected), then store it encrypted, replacing the previous key |
+| `DELETE` | `/app-settings/odoo-api-key` | JWT + Admin | Delete the stored key |
 
 ### MCP Clients (Admin Only)
 
@@ -192,14 +194,14 @@ npx prisma migrate deploy
 ## Security
 
 - Serve Reviewdoo over HTTPS in production. Gemini keys are submitted through the authenticated API and must not cross the network in plain text.
-- Keep `ENCRYPTION_KEY` out of database backups. Anyone holding both the database and `ENCRYPTION_KEY` can decrypt stored Gemini keys and SMTP passwords.
-- Rotating `ENCRYPTION_KEY` invalidates every stored key and key fingerprint. Re-add Gemini keys (and re-save the SMTP password) after rotating.
+- Keep `ENCRYPTION_KEY` out of database backups. Anyone holding both the database and `ENCRYPTION_KEY` can decrypt stored Gemini keys, SMTP passwords and the Odoo API key.
+- Rotating `ENCRYPTION_KEY` invalidates every stored key and key fingerprint. Re-add Gemini keys (and re-save the SMTP password and Odoo API key) after rotating.
 
 ## MCP Server
 
 Reviewdoo exposes a Model Context Protocol server at `POST /mcp` that AI IDEs (Antigravity, Codex, Kiro, Claude Desktop with remote support) can register as a tool source. The endpoint is **open and unauthenticated**. Operators should restrict network access to `/mcp` if the backend is exposed to the public internet (firewall, VPN, reverse proxy, etc.).
 
-Two tools are always registered, plus `odoo_fetch_task` when `ODOO_COM_API_KEY` is set:
+Three tools are registered. `odoo_fetch_task` uses the Odoo.com API key an admin saves in App Settings > API Keys; it is read on every call, so a rotated key applies without a restart. Until a key is saved, the tool returns an error asking for one. Anyone who can reach `/mcp` can read what the key can read:
 
 | Tool | Purpose |
 |------|---------|

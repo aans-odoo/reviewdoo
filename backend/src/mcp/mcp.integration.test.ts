@@ -9,8 +9,8 @@ import request from 'supertest';
  * tool handler), but the data layer is replaced with an in-memory mock so
  * the tests run without a populated database. We confirm that:
  *
- *  - Exactly the two Reviewdoo MCP tools are registered: `init` and
- *    `get_review_checklists`.
+ *  - The three MCP tools are registered: `init`, `get_review_checklists`
+ *    and `odoo_fetch_task` (which errors until an Odoo.com key is saved).
  *  - `tools/call` for `init` returns the workflow instructions.
  *  - `get_review_checklists` returns only the checklists matching the files.
  *  - The SDK rejects `get_review_checklists` with an empty `files` array via
@@ -53,6 +53,8 @@ vi.mock('../services/checklistMatchService.js', () => ({
   ),
 }));
 
+// No Odoo.com API key saved in App Settings.
+vi.mock('../services/odooApiKeyService.js', () => ({ resolveOdooSettings: async () => null }));
 // IMPORTANT: import after the mocks are declared. Vitest hoists `vi.mock`,
 // but keeping the import below it visually keeps the dependency obvious.
 import app from '../server.js';
@@ -109,9 +111,7 @@ describe('MCP /mcp route integration', () => {
     expect(app).toBeDefined();
   });
 
-  it('tools/list returns exactly init and get_review_checklists', async () => {
-    // A developer's .env may hold an Odoo key; without one the Odoo tool is not offered.
-    vi.stubEnv('ODOO_COM_API_KEY', '');
+  it('tools/list returns init, get_review_checklists and odoo_fetch_task', async () => {
     const res = await postMcp({
       jsonrpc: '2.0',
       id: 1,
@@ -124,19 +124,20 @@ describe('MCP /mcp route integration', () => {
 
     const result = envelope.result as { tools: Array<{ name: string }> };
     expect(Array.isArray(result.tools)).toBe(true);
-    expect(result.tools.length).toBe(2);
-
     const names = result.tools.map((t) => t.name).sort();
-    expect(names).toEqual(['get_review_checklists', 'init']);
-    vi.unstubAllEnvs();
+    expect(names).toEqual(['get_review_checklists', 'init', 'odoo_fetch_task']);
   });
 
-  it('tools/list adds odoo_fetch_task when an Odoo key is configured', async () => {
-    vi.stubEnv('ODOO_COM_API_KEY', 'test-key');
-    const res = await postMcp({ jsonrpc: '2.0', id: 1, method: 'tools/list' });
-    vi.unstubAllEnvs();
-    const result = parseSseJsonRpc(res.text).result as { tools: Array<{ name: string }> };
-    expect(result.tools.map((t) => t.name).sort()).toEqual(['get_review_checklists', 'init', 'odoo_fetch_task']);
+  it('tools/call odoo_fetch_task without a saved key returns an error asking for it', async () => {
+    const res = await postMcp({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name: 'odoo_fetch_task', arguments: { task: '5' } },
+    });
+    const result = parseSseJsonRpc(res.text).result as { content: Array<{ text: string }>; isError?: boolean };
+    expect(result.isError).toBe(true);
+    expect(result.content[0]!.text).toContain('Odoo.com API key is not set');
   });
 
   it('GET /mcp returns 405 with the documented error body', async () => {

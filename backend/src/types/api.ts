@@ -95,6 +95,13 @@ export interface AppSettingsResponse {
   updatedAt: string;
 }
 
+/** Admin-only view of the Odoo API key. The key itself is never sent. */
+export interface OdooApiKeyStatus {
+  configured: boolean;
+  /** Last 4 characters of the saved key. */
+  keyHint: string | null;
+}
+
 export interface RetrievalRequest {
   diff: string;
   files: string[];

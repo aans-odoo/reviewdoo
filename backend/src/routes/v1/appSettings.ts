@@ -3,6 +3,7 @@ import { renderInitPrompt, PROMPT_TOKENS } from '../../services/initPromptServic
 import { Router } from 'express';
 import type { Request, Response, NextFunction } from 'express';
 import { getAppSettings, updateAppSettings } from '../../services/appSettingsService.js';
+import { clearOdooApiKey, getOdooApiKeyStatus, setOdooApiKey } from '../../services/odooApiKeyService.js';
 import { authMiddleware } from '../../middleware/auth.js';
 import { requireRole } from '../../middleware/requireRole.js';
 import { validateBody } from '../../middleware/validation.js';
@@ -59,6 +60,29 @@ router.post('/preview-prompt', authMiddleware, requireRole('admin'), async (req,
   catch { res.status(503).json({ error: { message: 'Live preview unavailable: could not fetch Runbot metadata. Retry shortly.' } }); }
 });
 
+// Odoo API key for the odoo_fetch_task MCP tool. Admin-only; responses carry
+// only the status and last 4 characters, never the key.
+router.get('/odoo-api-key', authMiddleware, requireRole('admin'), async (_req, res, next) => {
+  try { res.json({ odooApiKey: await getOdooApiKeyStatus() }); }
+  catch (err) { next(err); }
+});
+router.put(
+  '/odoo-api-key',
+  authMiddleware,
+  requireRole('admin'),
+  validateBody((body) => {
+    const key = (body as Record<string, unknown> | undefined)?.apiKey;
+    return typeof key === 'string' && key.trim() ? null : 'apiKey must be a non-empty string';
+  }),
+  async (req, res, next) => {
+    try { res.json({ odooApiKey: await setOdooApiKey(req.body.apiKey) }); }
+    catch (err) { next(err); }
+  },
+);
+router.delete('/odoo-api-key', authMiddleware, requireRole('admin'), async (_req, res, next) => {
+  try { res.json({ odooApiKey: await clearOdooApiKey() }); }
+  catch (err) { next(err); }
+});
 // Admin-only write.
 router.put(
   '/',

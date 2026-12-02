@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { htmlToMd, makeFetchTaskHandler, parseTaskRef, type FetchFn } from './odooTask.js';
+import { KEY_NOT_SET_MESSAGE, htmlToMd, makeFetchTaskHandler, parseTaskRef, type FetchFn } from './odooTask.js';
 
 const SETTINGS = { apiKey: 'secret-key', baseUrl: 'https://www.odoo.com' };
 
@@ -52,7 +52,7 @@ function fakeOdoo(): { fetchFn: FetchFn; calls: string[] } {
 describe('odoo_fetch_task handler', () => {
   it('returns the task as Markdown with its images inline', async () => {
     const { fetchFn } = fakeOdoo();
-    const result = await makeFetchTaskHandler(SETTINGS, fetchFn)({ task: '5' });
+    const result = await makeFetchTaskHandler(async () => SETTINGS, fetchFn)({ task: '5' });
     expect(result.isError).toBeUndefined();
     const [text, image] = result.content as any[];
     expect(text.text).toContain('# Task 5: Fix it');
@@ -63,14 +63,14 @@ describe('odoo_fetch_task handler', () => {
 
   it('skips attachments when asked', async () => {
     const { fetchFn, calls } = fakeOdoo();
-    const result = await makeFetchTaskHandler(SETTINGS, fetchFn)({ task: '5', attachments: false });
+    const result = await makeFetchTaskHandler(async () => SETTINGS, fetchFn)({ task: '5', attachments: false });
     expect(result.content).toHaveLength(1);
     expect(calls.some((c) => c.startsWith('ir.attachment'))).toBe(false);
   });
 
   it('refuses URLs on another host without calling Odoo', async () => {
     const { fetchFn, calls } = fakeOdoo();
-    const result = await makeFetchTaskHandler(SETTINGS, fetchFn)({ task: 'https://evil.example/odoo/project.task/5' });
+    const result = await makeFetchTaskHandler(async () => SETTINGS, fetchFn)({ task: 'https://evil.example/odoo/project.task/5' });
     expect(result.isError).toBe(true);
     expect((result.content[0] as any).text).toContain('Refused');
     expect(calls).toEqual([]);
@@ -78,9 +78,16 @@ describe('odoo_fetch_task handler', () => {
 
   it('reports a bad key without leaking it', async () => {
     const fetchFn = (async () => new Response('{"message":"bad"}', { status: 401 })) as unknown as FetchFn;
-    const result = await makeFetchTaskHandler(SETTINGS, fetchFn)({ task: '5' });
+    const result = await makeFetchTaskHandler(async () => SETTINGS, fetchFn)({ task: '5' });
     expect(result.isError).toBe(true);
     expect((result.content[0] as any).text).toContain('401 Unauthorized');
     expect((result.content[0] as any).text).not.toContain('secret-key');
+  });
+  it('returns an error asking for the key when none is saved, without calling Odoo', async () => {
+    const fetchFn = vi.fn() as unknown as FetchFn;
+    const result = await makeFetchTaskHandler(async () => null, fetchFn)({ task: '5' });
+    expect(result.isError).toBe(true);
+    expect((result.content as any[])[0].text).toBe(`Error: ${KEY_NOT_SET_MESSAGE}`);
+    expect(fetchFn).not.toHaveBeenCalled();
   });
 });

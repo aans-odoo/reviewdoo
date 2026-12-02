@@ -62,6 +62,12 @@ model AppSettings {
   teamName    String   @default("Odoo")
   teamLogoUrl String   @default("https://img.utdstc.com/icon/b91/094/b910942e0f76facc665995a68f2c2d9922cda4405b35b24a2fda20bbd1945882:600")
   initPrompt  String
+  /// Odoo API key for the `odoo_fetch_task` MCP tool. AES-256-GCM,
+  /// base64(iv|tag|ct), same format as encrypt(). Never returned by the API.
+  odooApiKeyEncrypted String?
+  /// last 4 chars; UI renders "…" + hint
+  odooApiKeyHint      String?
+  odooApiKeyUpdatedAt DateTime?
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 }
