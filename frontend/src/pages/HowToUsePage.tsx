@@ -3,7 +3,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Logo } from "@/components/ui/logo";
 import { ReviewFlowDiagram } from "@/components/ReviewFlowDiagram";
-import { McpConnectionDetails } from "@/components/shared/McpConnectionDetails";
+import { McpQuickSetup } from "@/components/shared/McpQuickSetup";
 import { useAuth } from "@/hooks/useAuth";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -119,8 +119,8 @@ export function HowToUsePage() {
     switch (i) {
       case 0:
         return (
-          <StepContent text="Connect Reviewdoo once in your IDE’s as a custom MCP server. Use the connection details below:">
-            <McpConnectionDetails />
+          <StepContent text="Add Reviewdoo to your AI IDE once. Run the command, or paste the prompt into any other agent.">
+            <McpQuickSetup framed={false} />
           </StepContent>
         );
       case 1:

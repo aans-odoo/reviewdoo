@@ -1,11 +1,10 @@
 import { useState } from "react";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { Copy, Check, Network, ChevronRight } from "lucide-react";
+import { ChevronRight, Network } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { McpConnectionDetails } from "@/components/shared/McpConnectionDetails";
 import { getMcpUrl } from "@/lib/mcpConnection";
 import { McpConfigSnippet } from "@/components/shared/McpConfigSnippet";
+import { CopyWell, McpQuickSetup, PILL } from "@/components/shared/McpQuickSetup";
 
 type ConnectionStatus =
   | { kind: "idle" }
@@ -47,30 +46,12 @@ export function McpConfigPage() {
   const mcpUrl = getMcpUrl();
 
   const stdioSnippet = JSON.stringify(
-    {
-      mcpServers: {
-        reviewdoo: {
-          command: "npx",
-          args: ["-y", "mcp-remote", mcpUrl],
-        },
-      },
-    },
+    { mcpServers: { reviewdoo: { command: "npx", args: ["-y", "mcp-remote", mcpUrl] } } },
     null,
     2,
   );
 
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [connection, setConnection] = useState<ConnectionStatus>({ kind: "idle" });
-
-  const handleCopy = async (key: string, value: string) => {
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopiedKey(key);
-      setTimeout(() => setCopiedKey((current) => (current === key ? null : current)), 2000);
-    } catch {
-      setCopiedKey(null);
-    }
-  };
 
   const handleTestConnection = async () => {
     setConnection({ kind: "testing" });
@@ -120,70 +101,61 @@ export function McpConfigPage() {
           MCP Config
         </h2>
         <p className="mt-1 text-sm text-theme-text-muted">
-          Register Reviewdoo as a remote MCP server in your AI IDE so it can fetch review checklists while reviewing your code.
+          Connect your AI IDE once. Your agent then fetches the checklists that match your changes.
         </p>
       </div>
 
-      <McpConnectionDetails mcpUrl={mcpUrl} />
+      <McpQuickSetup mcpUrl={mcpUrl} />
 
-      <details className="group rounded-lg border border-border bg-theme-bg-card">
-        <summary className="flex cursor-pointer list-none items-center gap-3 rounded-lg p-5 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
-          <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 text-theme-text-muted group-open:rotate-90" />
-          <span>
-            <span className="block font-medium text-theme-text">Configuration files & other options</span>
-            <span className="mt-1 block text-theme-text-muted">Optional setup for clients that use a config file or require stdio.</span>
+      <details className="group rounded-xl border border-border bg-theme-bg-card">
+        <summary className="flex cursor-pointer list-none items-center gap-4 rounded-xl px-5 py-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+          <span className="min-w-0 flex-1">
+            <span className="block text-[15px] text-theme-text">Manual setup</span>
+            <span className="mt-0.5 block text-sm text-theme-text-dim">Server URL, per-IDE JSON, stdio fallback</span>
           </span>
+          <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 text-theme-text-dim transition-transform group-open:rotate-90" />
         </summary>
-        <div className="min-w-0 space-y-6 border-t border-border p-4 sm:p-5">
+        <div className="min-w-0 space-y-6 border-t border-border p-5">
+          <McpConnectionDetails mcpUrl={mcpUrl} />
           <section className="min-w-0 space-y-3">
-            <h3 className="text-sm font-medium text-theme-text">JSON configuration</h3>
+            <h3 className="text-sm text-theme-text">JSON configuration</h3>
             <p className="text-sm leading-relaxed text-theme-text-muted">If your client uses a JSON configuration file, choose its format below and merge the entry into your existing configuration. Reload the client if needed.</p>
             <McpConfigSnippet mcpUrl={mcpUrl} />
           </section>
           <section className="min-w-0 space-y-3">
-            <h3 className="text-sm font-medium text-theme-text">Stdio fallback</h3>
+            <h3 className="text-sm text-theme-text">Stdio fallback</h3>
             <p className="text-sm leading-relaxed text-theme-text-muted">For clients that only support local stdio servers, use mcp-remote to connect to this URL. This option requires Node.js and npx on your machine.</p>
-            <div className="min-w-0 rounded-md border border-border bg-theme-bg-elevated">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-2">
-                <span className="text-xs font-medium text-theme-text-muted">JSON · mcp-remote</span>
-                <Button variant="ghost" size="sm" className="h-7 gap-2" onClick={() => handleCopy("stdio", stdioSnippet)}>
-                  {copiedKey === "stdio" ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                  {copiedKey === "stdio" ? "Copied" : "Copy"}
-                </Button>
-              </div>
-              <pre className="overflow-auto whitespace-pre p-4 font-mono text-sm text-theme-text-muted">{stdioSnippet}</pre>
-            </div>
+            <CopyWell value={stdioSnippet} label="JSON · mcp-remote">
+              <pre className="overflow-auto whitespace-pre px-4 pb-4 pt-1 font-mono text-sm text-theme-text-muted">{stdioSnippet}</pre>
+            </CopyWell>
           </section>
         </div>
       </details>
 
       {isAdmin && (
-      <Card>
-        <CardHeader>
-          <CardTitle>Test connection</CardTitle>
-          <CardDescription>
-            Verify the MCP endpoint is reachable from your browser. This sends a <code>tools/list</code> request to{" "}
-            <code className="break-all">{mcpUrl}</code>.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-3" aria-live="polite">
-          <Button onClick={handleTestConnection} disabled={connection.kind === "testing"}>
-            {connection.kind === "testing" ? "Testing..." : "Test connection"}
-          </Button>
-
+        <section className="flex flex-wrap items-center gap-4 rounded-xl border border-border bg-theme-bg-card px-5 py-4" aria-live="polite">
+          <div className="min-w-0 flex-1">
+            <h3 className="text-[15px] text-theme-text">Server check</h3>
+            <p className="mt-0.5 text-sm text-theme-text-dim">
+              Sends <code className="font-mono text-xs">tools/list</code> to the MCP endpoint from your browser.
+            </p>
+          </div>
           {connection.kind === "success" && (
-            <div className="rounded-sm bg-theme-success/10 border border-theme-success/25 px-3 py-2 text-sm text-theme-success">
-              Connected — {connection.toolCount} tool{connection.toolCount === 1 ? "" : "s"} available
-            </div>
+            <span className="flex items-center gap-2 text-sm text-theme-text-muted">
+              <span className="h-1.5 w-1.5 rounded-full bg-theme-success" aria-hidden="true" />
+              Online · {connection.toolCount} tool{connection.toolCount === 1 ? "" : "s"}
+            </span>
           )}
-
           {connection.kind === "error" && (
-            <div className="rounded-sm bg-theme-danger/10 border border-theme-danger/25 px-3 py-2 text-sm text-theme-danger">
+            <span className="flex items-center gap-2 text-sm text-theme-text-muted">
+              <span className="h-1.5 w-1.5 rounded-full bg-theme-danger" aria-hidden="true" />
               {connection.message}
-            </div>
+            </span>
           )}
-        </CardContent>
-      </Card>
+          <button type="button" className={PILL} onClick={handleTestConnection} disabled={connection.kind === "testing"}>
+            {connection.kind === "testing" ? "Checking…" : "Check now"}
+          </button>
+        </section>
       )}
     </div>
   );
