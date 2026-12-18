@@ -9,8 +9,6 @@ checked against your diff by your AI IDE before you open a pull request.
 
 **[Open Reviewdoo ↗](https://reviewdoo.vercel.app/)** · [About](https://reviewdoo.vercel.app/about) · [How to use](https://reviewdoo.vercel.app/how-to-use)
 
-![Reviewdoo about page](.github/assets/about.png)
-
 </div>
 
 ---
