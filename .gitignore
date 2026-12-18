@@ -1,0 +1,17 @@
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Secrets and local data
+.env
+.env.*
+!.env.example
+*.dump
+*.sql
+*.bak
+
+# Local tool state
+.DS_Store
+.claude/settings.local.json
+.cc-writes/
+.vscode/settings.json
