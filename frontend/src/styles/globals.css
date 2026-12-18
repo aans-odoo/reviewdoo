@@ -1,0 +1,227 @@
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,100..1000;1,9..40,100..1000&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Roboto+Mono:ital,wght@0,100..700;1,100..700&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --body: 15 15 18;
+    --bg: 17 17 22;
+    --bg-card: 24 24 28;
+    --bg-elevated: 30 30 36;
+    --bg-hover: 38 38 46;
+
+    --border: 255 255 255;
+    --border-opacity: 0.07;
+    --border-light: 255 255 255;
+    --border-light-opacity: 0.12;
+
+    --text: 248 248 250;
+    --text-muted: 175 175 185;
+    --text-dim: 125 125 135;
+
+    --primary: 192 85 165;
+    --primary-light: 215 125 195;
+    --primary-dark: 145 55 125;
+    --primary-muted: 192 85 165;
+    --primary-muted-opacity: 0.15;
+
+    --accent: 155 230 85;
+    --accent-light: 180 245 110;
+
+    --success: 80 225 140;
+    --danger: 245 85 95;
+    --info: 85 160 255;
+    --cyan: 25 210 230;
+
+    --gradient-primary: linear-gradient(135deg, #c055a5, #9b3d8a);
+    --gradient-accent: linear-gradient(135deg, #9be655, #65d88a);
+    --gradient-mixed: linear-gradient(135deg, #c057a5, #9be655);
+    --gradient-card: linear-gradient(145deg, rgba(192, 85, 165, 0.13), rgba(155, 230, 85, 0.09));
+
+    --gradient-blue: linear-gradient(135deg, #3b82f6, #22d3ee);
+    --gradient-teal: linear-gradient(135deg, #14b8a6, #67e8f9);
+    --gradient-purple-pink: linear-gradient(135deg, #c084fc, #f472b6);
+
+    --shadow: 0 4px 30px -4px rgb(0 0 0 / 60%);
+    --shadow-lg: 0 10px 50px -6px rgb(0 0 0 / 70%);
+
+    --radius-sm: 10px;
+    --radius: 14px;
+    --radius-lg: 18px;
+    --radius-xl: 22px;
+    --radius-full: 9999px;
+
+    --font: 'DM Sans', system-ui, sans-serif;
+  }
+
+  /* Original theme */
+  /* :root {
+    --body: 3 2 3;
+    --bg: 7 6 7;
+    --bg-card: 19 15 19;
+    --bg-elevated: 21 18 21;
+    --bg-hover: 29 25 29;
+
+    --border: 255 255 255;
+    --border-opacity: 0.08;
+    --border-light: 255 255 255;
+    --border-light-opacity: 0.13;
+
+    --text: 244 243 245;
+    --text-muted: 181 176 184;
+    --text-dim: 126 122 130;
+
+    --primary: 181 96 173;
+    --primary-light: 208 144 198;
+    --primary-dark: 138 64 130;
+    --primary-muted: 181 96 173;
+    --primary-muted-opacity: 0.12;
+
+    --accent: 250 166 26;
+    --accent-light: 252 198 58;
+
+    --success: 45 212 104;
+    --danger: 212 61 94;
+    --info: 74 143 247;
+    --cyan: 14 197 226;
+
+    --gradient-primary: linear-gradient(135deg, #b560ad, #8a4082);
+    --gradient-accent: linear-gradient(135deg, #faa61a, #ea580c);
+    --gradient-mixed: linear-gradient(135deg, #b560ad, #faa61a);
+    --gradient-card: linear-gradient(135deg, rgba(181, 96, 173, 0.12), rgba(250, 166, 26, 0.06));
+
+    --shadow: 0 4px 24px rgba(0, 0, 0, 0.5);
+    --shadow-lg: 0 8px 40px rgba(0, 0, 0, 0.6);
+
+    --radius-sm: 8px;
+    --radius: 12px;
+    --radius-lg: 16px;
+    --radius-xl: 20px;
+    --radius-full: 9999px;
+
+    --font: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  } */
+}
+
+@layer base {
+  * {
+    border-color: rgba(var(--border) / var(--border-opacity));
+  }
+
+  html {
+    font-family: var(--font);
+  }
+
+  body {
+    background: rgb(var(--body));
+    color: rgb(var(--text));
+    font-family: var(--font);
+  }
+}
+
+/* Scrollbar styling */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+/* Hide datalist dropdown arrow on inputs */
+input[list]::-webkit-calendar-picker-indicator {
+  display: none !important;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgb(var(--border) / 0.15);
+  border-radius: var(--radius-full);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgb(var(--border) / 0.12);
+}
+
+/* Markdown overrides */
+del > code {
+  font-family: "Roboto Mono", monospace !important;
+}
+
+del {
+  text-decoration-color: #ffffffa6;
+}
+
+code {
+  padding: 3px 8px !important;
+  border-radius: 6px !important;
+}
+
+/* Exit first, then enter: complementary visibility comes from the layout.
+   A full exit-duration delay also prevents overlap on rapid scroll reversals. */
+.sidebar-shell,
+.layout-logo {
+  --logo-handoff-duration: 400ms;
+  --logo-handoff-ease: cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.layout-logo {
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(-12px);
+  pointer-events: none;
+  transition:
+    opacity var(--logo-handoff-duration) var(--logo-handoff-ease),
+    transform var(--logo-handoff-duration) var(--logo-handoff-ease),
+    visibility 0s linear var(--logo-handoff-duration);
+}
+
+/* The header exits toward the sidebar below and enters from below.
+   The sidebar does the reverse, so both legs follow the scroll direction. */
+.layout-logo--header {
+  transform: translateY(12px);
+}
+
+.layout-logo[data-visible="true"] {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0);
+  pointer-events: auto;
+  transition-delay: var(--logo-handoff-duration);
+}
+
+/* These heights form one collapse: 56px at rest, 80px + 24px when sticky.
+   Keep padding and the divider inside the clipped section to avoid jumps. */
+.sidebar-shell,
+.sidebar-logo-section,
+.sidebar-nav-spacer {
+  transition: height var(--logo-handoff-duration) var(--logo-handoff-ease);
+}
+
+.sidebar-logo-section { height: 0; }
+.sidebar-logo-section[data-expanded="true"] { height: 80px; }
+.sidebar-nav-spacer { height: 56px; }
+.sidebar-nav-spacer[data-expanded="true"] { height: 24px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .layout-logo,
+  .layout-logo[data-visible="true"] {
+    --logo-handoff-duration: 130ms;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-shell,
+  .sidebar-logo-section,
+  .sidebar-nav-spacer {
+    transition: none;
+  }
+}
